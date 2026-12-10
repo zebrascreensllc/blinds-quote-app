@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatMoney, formatPrice } from '../../utils/formatters';
-import { INVOICE_COLUMNS, DEFAULT_INVOICE_COLUMN_KEYS, normalizeInvoiceColumns, generateInvoiceDocx, invoiceFileName, buildInvoiceModel, loadLogoBytes } from '../../utils/invoiceExport';
+import { INVOICE_COLUMNS, DEFAULT_INVOICE_COLUMN_KEYS, normalizeInvoiceColumns, generateInvoiceDocx, invoiceFileName, buildInvoiceModel, buildInvoiceLineItems, loadLogoBytes } from '../../utils/invoiceExport';
+import { invoiceRemotes } from '../../utils/invoiceRemotes';
 import { generateInvoicePdf } from '../../utils/invoicePdf';
 import { invoiceMotorLabels } from '../../utils/invoiceMotorTypes';
 import { subscribeToBulkSheets } from '../../services/bulkMeasurementSync';
@@ -21,10 +22,18 @@ const QUOTE_COLUMNS_STORAGE_KEY = 'quoteDocColumns';
 // The last column choice is remembered on this phone only, as a
 // convenience. Storage can be blocked (private browsing) - then we just
 // start from the default columns.
-function loadSavedColumns(storageKey = COLUMNS_STORAGE_KEY) {
+// The Remote column (2026-12-10) is added once to a choice saved before it
+// existed; after that, unticking it is remembered like any other column.
+const remoteSeenKey = (storageKey) => `${storageKey}RemoteSeen`;
+export function loadSavedColumns(storageKey = COLUMNS_STORAGE_KEY) {
   try {
     const raw = window.localStorage.getItem(storageKey);
-    return raw ? normalizeInvoiceColumns(JSON.parse(raw)) : [...DEFAULT_INVOICE_COLUMN_KEYS];
+    if (!raw) return [...DEFAULT_INVOICE_COLUMN_KEYS];
+    const saved = normalizeInvoiceColumns(JSON.parse(raw));
+    if (!saved.includes('remote') && !window.localStorage.getItem(remoteSeenKey(storageKey))) {
+      return normalizeInvoiceColumns([...saved, 'remote']);
+    }
+    return saved;
   } catch (e) {
     return [...DEFAULT_INVOICE_COLUMN_KEYS];
   }
@@ -33,6 +42,7 @@ function loadSavedColumns(storageKey = COLUMNS_STORAGE_KEY) {
 function saveColumns(keys, storageKey = COLUMNS_STORAGE_KEY) {
   try {
     window.localStorage.setItem(storageKey, JSON.stringify(keys));
+    window.localStorage.setItem(remoteSeenKey(storageKey), '1');
   } catch (e) {
     // Not saving the preference is harmless.
   }
@@ -112,6 +122,16 @@ export default function InvoiceDialog({ quote, quotes, uid, grandMin, onClose, k
       return null;
     }
   }, [quote, sheets, quotes]);
+  // Remote count and where it comes from, shown under the columns so the
+  // owner knows what the file will say before creating it.
+  const remoteInfo = useMemo(() => {
+    if (motorInfo === undefined) return null;
+    try {
+      return invoiceRemotes(buildInvoiceLineItems(quote).items, motorInfo ? motorInfo.remotes : null);
+    } catch (e) {
+      return null;
+    }
+  }, [quote, motorInfo]);
   const [columns, setColumns] = useState(() => loadSavedColumns(columnsKey));
   const [advanceText, setAdvanceText] = useState(formatMoney(grandMin / 2));
   // Once the owner types an advance, it's theirs - changing the final price
@@ -226,11 +246,12 @@ export default function InvoiceDialog({ quote, quotes, uid, grandMin, onClose, k
     setBusy(format);
     saveColumns(ordered, columnsKey);
     const motorLabels = motorInfo ? motorInfo.labels : null;
+    const remotes = motorInfo ? motorInfo.remotes : null;
     const options = isQuoteDoc
-      ? { docType: 'quote', discountAmount, columns: ordered, motorLabels }
+      ? { docType: 'quote', discountAmount, columns: ordered, motorLabels, remotes }
       : changingPrice
-      ? { advanceAmount, discountAmount: 0, finalPrice, columns: ordered, motorLabels }
-      : { advanceAmount, discountAmount, columns: ordered, motorLabels };
+      ? { advanceAmount, discountAmount: 0, finalPrice, columns: ordered, motorLabels, remotes }
+      : { advanceAmount, discountAmount, columns: ordered, motorLabels, remotes };
     try {
       const blob = format === 'pdf' ? await generateInvoicePdf(quote, options) : await generateInvoiceDocx(quote, options);
       const fileName = invoiceFileName(quote, format, kind);
@@ -323,6 +344,16 @@ export default function InvoiceDialog({ quote, quotes, uid, grandMin, onClose, k
               : motorInfo && motorInfo.count > 0
                 ? `Manual/Smart shows the motor and chain types from this client's measurement sheet (${motorInfo.count} of ${quoteWindowCount(quote)} windows).`
                 : 'No motor types found in a measurement sheet for this quote, so Manual/Smart shows Smart or Manual.'}
+          </div>
+        )}
+
+        {ordered.includes('remote') && remoteInfo && (
+          <div style={{ fontSize: '12px', color: '#888', marginTop: '-8px', marginBottom: '16px' }}>
+            {remoteInfo.source === 'none'
+              ? 'No motorized windows, so the Remote column is left out.'
+              : remoteInfo.source === 'sheet'
+                ? `Remote shows each motor's remote and channel from this client's measurement sheet (${remoteInfo.count} remote${remoteInfo.count === 1 ? '' : 's'}).`
+                : `No remotes set in a measurement sheet yet, so it shows one remote per room (${remoteInfo.count} remote${remoteInfo.count === 1 ? '' : 's'}), channels in order.`}
           </div>
         )}
 
