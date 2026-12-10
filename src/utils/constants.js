@@ -10,6 +10,11 @@ export const getPricingSnapshot = () => ({
   // Small motor (2026-11-26): its own price line, see utils/smallMotor.js.
   SMALL_MOTOR_COST_CLIENT: 65,
   SMALL_MOTOR_COST_SUPPLIER: 50,
+  // Motor-only orders (2026-12-10): default price per motor sold without a
+  // blind. Each item on a quote keeps its own (editable) price.
+  MOTOR_ONLY_PRICES: { small: 65, zigbee: 85, cordless: 120 },
+  // Supplier cost per motor-only item - ASSUMED, only used for profit figures.
+  MOTOR_ONLY_SUPPLIER_COSTS: { small: 50, zigbee: 50, cordless: 50 },
   SOLAR_COST_CLIENT: 40,
   SOLAR_COST_SUPPLIER: 22,
   HUB_COST: 65,
@@ -45,6 +50,7 @@ export const INITIAL_FORM_STATE = {
   location: '',
   date: new Date().toISOString().split('T')[0],
   hub: DEFAULT_HUB,
+  motorOnlyItems: [],
   rooms: [{
     id: 1,
     name: '',

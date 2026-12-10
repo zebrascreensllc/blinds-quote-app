@@ -15,7 +15,8 @@ export function hasPendingTableEdits(t) {
     || Object.keys(t.fabricEdits || {}).length > 0
     || Object.keys(t.addedGroups || {}).length > 0
     || size(t.clearedPriceKeys) > 0
-    || !!t.hubEdits;
+    || !!t.hubEdits
+    || Array.isArray(t.motorOnlyEdits);
 }
 
 export const UNSAVED_LEAVE_MESSAGE = (action) =>

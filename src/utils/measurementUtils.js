@@ -12,6 +12,12 @@
 import { parseUnits } from './formatters';
 import { DEFAULT_CASSETTE, cassetteFromQuoteGroup } from './cassette';
 import { isSmallMotor, SMALL_MOTOR_SHEET_TYPE } from './smallMotor';
+import { quoteMotorOnlyItems, motorOnlySheetType, MOTOR_ONLY_BLIND_TYPE, DEFAULT_MOTOR_ONLY_KIND, isMotorOnlyKind } from './motorOnly';
+
+// Motor-only rows (a motor sold with no blind, see utils/motorOnly.js):
+// row.motorOnly = the kind ('small' | 'zigbee' | 'cordless'), row.motor = the
+// supplier's motor type. They need no width/height/fabric/cassette/mount.
+export const isMotorOnlyRow = (row) => !!(row && row.motorOnly);
 
 // ---- Dropdown option constants -------------------------------------------
 
@@ -497,7 +503,49 @@ export function expandQuoteIntoRows(quote, options = {}) {
       }
     });
   });
+
+  // Motors sold with no blind: one row per motor, after the windows. A motor
+  // with no location is listed as "Motor only".
+  quoteMotorOnlyItems(quote).forEach((item, itemIdx) => {
+    for (let i = 0; i < item.quantity; i++) {
+      rows.push({
+        ...createMotorOnlyRow({ clientName: quote.clientName || '', locationBase: item.location || MOTOR_ONLY_BLIND_TYPE, kind: item.kind }),
+        id: `row-${Date.now()}-${rows.length}-${Math.random().toString(36).slice(2, 8)}`,
+        sourceQuoteId: quote.id,
+        sourceQuoteName: quote.quoteName || '',
+        sourceMotorOnlyIdx: itemIdx
+      });
+    }
+  });
+  // Number every location across windows AND motors ("Living Room 1..3"),
+  // so a motor named like a room never repeats a window's label.
+  if (rows.some(isMotorOnlyRow)) {
+    const totals = {};
+    rows.forEach(r => { totals[r.locationBase] = (totals[r.locationBase] || 0) + 1; });
+    const seen = {};
+    rows.forEach(r => {
+      seen[r.locationBase] = (seen[r.locationBase] || 0) + 1;
+      r.locationIndex = seen[r.locationBase];
+      r.totalInLocation = totals[r.locationBase];
+    });
+  }
   return rows;
+}
+
+/**
+ * A motor-only row (no blind): same shape as a window row so every list,
+ * remote tool and export keeps working, with the blind fields left blank.
+ */
+export function createMotorOnlyRow({ clientName = '', locationBase = MOTOR_ONLY_BLIND_TYPE, kind = DEFAULT_MOTOR_ONLY_KIND } = {}) {
+  const k = isMotorOnlyKind(kind) ? kind : DEFAULT_MOTOR_ONLY_KIND;
+  return {
+    ...createBlankMeasurementRow({ clientName, locationBase }),
+    motorOnly: k,
+    motor: motorOnlySheetType(k),
+    cassette: '',
+    mount: '',
+    blindType: MOTOR_ONLY_BLIND_TYPE
+  };
 }
 
 // ---- Blank/manual row (Bulk Measurements only - no source quote) ----------
@@ -611,6 +659,11 @@ export function getIncompleteFields(row) {
   // ever fires for a manually-added Bulk Measurements window that hasn't
   // had its Location filled in yet.
   if (!(row.locationBase || '').trim()) missing.push('location');
+  if (isMotorOnlyRow(row)) {
+    // A motor sold with no blind: only its remote matters to the supplier.
+    if (!row.remoteGroup && !row.noRemote) missing.push('remote group');
+    return missing;
+  }
   if (!row.width.trim()) missing.push('width');
   if (!row.height.trim()) missing.push('height');
   if (!row.fabricNumber.trim()) missing.push('fabric');
@@ -663,6 +716,28 @@ export function buildRowExportFields(row, idx, remoteLabels) {
     ? (row.motor === 'Custom' ? row.motorCustomText : row.motor)
     : (isChainWand ? row.motor : row.motor === MANUAL_CUSTOM_MOTOR ? manualCustomText(row.motorCustomText) : '');
   const cassette = row.cassette === 'Custom' ? row.cassetteCustomText : row.cassette;
+  if (isMotorOnlyRow(row)) {
+    // No blind: the supplier gets the motor, its remote and "Motor only".
+    return {
+      sNo: idx + 1,
+      clientName: row.clientName,
+      location: getLocationLabel(row),
+      comment: row.comment || '',
+      manualSmart,
+      motorType,
+      remote: remoteLabels[row.id] || (row.noRemote ? 'No remote' : ''),
+      cassette: '',
+      mount: '',
+      fabricNumber: '',
+      width: '',
+      height: '',
+      blindType: MOTOR_ONLY_BLIND_TYPE,
+      hasComment: !!(row.comment && row.comment.trim()),
+      hasMotorVariant: variants.length > 0,
+      hasNonDefaultMount: false,
+      isMotorOnly: true
+    };
+  }
   return {
     sNo: idx + 1,
     clientName: row.clientName,

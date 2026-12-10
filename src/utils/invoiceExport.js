@@ -10,6 +10,7 @@ import { quoteCassetteLabel } from './cassette';
 import { INVOICE_BUSINESS, TERMS_AND_CONDITIONS, WARRANTY_SUMMARY, WARRANTY_SECTIONS } from './invoiceContent';
 import zebraLogoUrl from '../assets/zebra-logo.png';
 import { isSmallMotor, SMALL_MOTOR_INVOICE_LABEL, smallMotorClientCost } from './smallMotor';
+import { quoteMotorOnlyItems, motorOnlyClientLabel, MOTOR_ONLY_BLIND_TYPE } from './motorOnly';
 
 const isRangeOverride = (v) => v !== null && typeof v === 'object' && typeof v.min === 'number' && typeof v.max === 'number';
 
@@ -110,6 +111,31 @@ export function buildInvoiceLineItems(quote, { motorLabels = null } = {}) {
         });
       }
     });
+  });
+
+  // Motor-only items (motors sold with no blind): one row per motor, after
+  // the windows, at the item's own price. They are NOT counted in the
+  // "Motor windows" lines (see computeInvoiceTotals) - their price is the row.
+  quoteMotorOnlyItems(quote).forEach(mo => {
+    for (let i = 0; i < mo.quantity; i++) {
+      items.push({
+        location: mo.location || MOTOR_ONLY_BLIND_TYPE,
+        width: '',
+        height: '',
+        motorSmart: 'Smart',
+        motorOnly: true,
+        smallMotor: false,
+        // "(motor only)" so the client sees there is no blind on this line,
+        // whichever columns were chosen.
+        motorLabel: `${motorOnlyClientLabel(mo.kind)} (motor only)`,
+        blindType: MOTOR_ONLY_BLIND_TYPE,
+        fabric: '',
+        solar: false,
+        cassette: '',
+        unitPrice: mo.price,
+        unitPriceMax: mo.price
+      });
+    }
   });
 
   // Number same-named locations ("Living Room 1", "Living Room 2"...),
@@ -222,8 +248,10 @@ export const fmtMaybeRange = (min, max) => (
  */
 export function computeInvoiceTotals(quote, items, { advanceAmount = 0, discountAmount = 0 } = {}) {
   const storedPricing = quote.pricing || null;
-  const motorCount = items.filter(it => it.motorSmart === 'Smart' && !it.smallMotor).length;
-  const smallMotorCount = items.filter(it => it.motorSmart === 'Smart' && it.smallMotor).length;
+  // Motors ON blinds only - a motor-only row is priced by its own row.
+  const motorCount = items.filter(it => it.motorSmart === 'Smart' && !it.smallMotor && !it.motorOnly).length;
+  const smallMotorCount = items.filter(it => it.motorSmart === 'Smart' && it.smallMotor && !it.motorOnly).length;
+  const motorOnlyTotal = items.filter(it => it.motorOnly).reduce((sum, it) => sum + it.unitPrice, 0);
   const effectiveSmallMotorCost = smallMotorClientCost(storedPricing, quote.editedPrices);
   const smallMotorGrandTotal = smallMotorCount * effectiveSmallMotorCost;
   const solarCount = (quote.rooms || []).reduce((sum, room) => sum + room.windowGroups.filter(g => g.solar).reduce((s2, g) => s2 + (parseInt(g.quantity) || 0), 0), 0);
@@ -252,7 +280,7 @@ export function computeInvoiceTotals(quote, items, { advanceAmount = 0, discount
 
   return {
     motorCount, solarCount, effectiveMotorCost, effectiveSolarCost, motorGrandTotal, solarGrandTotal, hubTotal,
-    smallMotorCount, effectiveSmallMotorCost, smallMotorGrandTotal,
+    smallMotorCount, effectiveSmallMotorCost, smallMotorGrandTotal, motorOnlyTotal,
     itemsSubtotal, itemsSubtotalMax, total, totalMax, taxRate, salesTax, salesTaxMax, otherExpensesAmount, otherExpensesLabel, grandTotal, grandTotalMax, remainingBalance
   };
 }
@@ -452,7 +480,7 @@ function buildQuoteDocModel(quote, { discountAmount = 0, columns, motorLabels = 
   if (options) {
     optionGrand = optionGrandTotals(options, {
       motorGrandTotal: totals.motorGrandTotal, smallMotorGrandTotal: totals.smallMotorGrandTotal, solarGrandTotal: totals.solarGrandTotal,
-      hubTotal: totals.hubTotal, taxRate: totals.taxRate, otherExpenses: totals.otherExpensesAmount
+      hubTotal: totals.hubTotal, motorOnlyTotal: totals.motorOnlyTotal, taxRate: totals.taxRate, otherExpenses: totals.otherExpensesAmount
     });
     options.types.forEach(t => summary.push({ label: `If all ${t}`, value: fmtMaybeRange(optionGrand[t].grandMin - discount, optionGrand[t].grandMax - discount) }));
   }

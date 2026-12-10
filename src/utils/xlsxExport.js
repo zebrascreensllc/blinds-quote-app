@@ -75,6 +75,8 @@ async function buildWorkbookBuffer(sheetName, rows, hubCount) {
     if (f.hasComment) highlight('comment');
     if (f.hasMotorVariant) highlight('manualSmart');
     if (f.hasNonDefaultMount) highlight('mount');
+    // A motor with no blind - make it stand out for the supplier.
+    if (f.isMotorOnly) highlight('blindType');
   });
 
   // ✅ NEW: Hub is one count for the whole order (a smart-home hub covers

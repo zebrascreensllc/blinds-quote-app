@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { motorOnlyCount } from '../../utils/motorOnly';
 
 // The "pick which quote(s) to build a sheet from" screen. Receives the
 // already-deduplicated (latest version per quote) list from the parent -
@@ -79,7 +80,7 @@ export default function QuoteSelectScreen({ quotesList, selectedQuoteIds, onTogg
                 <input type="checkbox" checked={checked} onChange={() => onToggleQuote(q.id)} style={{ width: '18px', height: '18px', cursor: 'pointer', flexShrink: 0 }} />
                 <div>
                   <p style={{ color: checked ? '#4ade80' : '#fff', fontWeight: 'bold', fontSize: '14px' }}>{q.clientName} — {q.location} ({q.version})</p>
-                  <p style={{ color: '#888', fontSize: '12px' }}>{q.rooms?.length || 0} rooms • Updated {new Date(q.updatedDate).toLocaleDateString()}</p>
+                  <p style={{ color: '#888', fontSize: '12px' }}>{q.rooms?.length || 0} rooms{motorOnlyCount(q.motorOnlyItems) > 0 ? ` • ${motorOnlyCount(q.motorOnlyItems)} motor${motorOnlyCount(q.motorOnlyItems) === 1 ? '' : 's'} only` : ''} • Updated {new Date(q.updatedDate).toLocaleDateString()}</p>
                 </div>
               </label>
             );

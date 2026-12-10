@@ -6,6 +6,7 @@ import { formatPrice, formatMoney, isRangeOverride, formatPriceOverride, filterN
 import { motorStepperInfo, savedGroupQty, hasBadQty } from '../../utils/quoteGroups';
 import { CASSETTE_OPTIONS, quoteCassetteLabel, hasChosenCassette, CASSETTE_UPGRADE_PER_SQM } from '../../utils/cassette';
 import { calculateGroupQuote, getBlindTypeFromFabric, estimateBlindTypes } from '../../utils/pricing';
+import MotorOnlyItemsEditor from './MotorOnlyItemsEditor';
 
 // ✅ NEW: Solar went from a plain yes/no to naming which panel/wire was
 // used - blank means "no solar", same falsy-check semantics every existing
@@ -47,6 +48,9 @@ export default function CurrentPricingSection({
   hubTotal,
   effectiveHub,
   onHubChange,
+  effectiveMotorOnlyItems,
+  motorOnlyGrandTotal,
+  onMotorOnlyChange,
   onStepMotor,
   priceEditMode,
   selectedQuote,
@@ -558,6 +562,8 @@ export default function CurrentPricingSection({
                 });
               })}
 
+              {/* A motors-only quote has no windows: skip the window total/count. */}
+              {effectiveRooms.length > 0 && (<>
               <div style={{ background: '#1a3a3a', border: '1px solid #d4af37', borderRadius: '8px', padding: '10px 12px', marginBottom: '8px', display: 'flex', justifyContent: 'space-between', fontWeight: 'bold' }}>
                 <span style={{ color: '#fff' }}>TOTAL:</span>
                 <span style={{ color: '#fff' }}>{formatPrice(totalMin, totalMax)}</span>
@@ -575,6 +581,7 @@ export default function CurrentPricingSection({
                   return totalWins;
                 })()}</span>
               </div>
+              </>)}
 
               {motorCount > 0 && (() => {
                 const isEditingMotor = editingTableField === 'motorCost';
@@ -711,6 +718,14 @@ export default function CurrentPricingSection({
                 );
               })()}
 
+              {/* Motors sold with no blind - pending until "Save All Changes". */}
+              <MotorOnlyItemsEditor
+                items={effectiveMotorOnlyItems}
+                onChange={onMotorOnlyChange}
+                pricing={storedPricing}
+                edited={Array.isArray(tableEditValues.motorOnlyEdits)}
+              />
+
               {/* Hub - a quote-level charge (not per-window). Editable here: quantity +/-,
                   price, remove, or add one - pending until "Save All Changes". */}
               {effectiveHub && effectiveHub.included && (
@@ -763,7 +778,7 @@ export default function CurrentPricingSection({
                 </button>
               )}
 
-              {(motorCount > 0 || smallMotorCount > 0 || solarCount > 0 || effectiveHub?.included) && (
+              {(motorCount > 0 || smallMotorCount > 0 || solarCount > 0 || effectiveHub?.included || motorOnlyGrandTotal > 0) && (
                 <div style={{ background: '#2a2a3a', borderRadius: '8px', padding: '10px 12px', marginBottom: '8px', display: 'flex', justifyContent: 'space-between', fontWeight: 'bold' }}>
                   <span style={{ color: '#ccc' }}>Subtotal (before tax):</span>
                   <span style={{ color: '#ccc' }}>{formatPrice(subtotalMin, subtotalMax)}</span>
