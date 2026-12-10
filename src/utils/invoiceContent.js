@@ -25,7 +25,8 @@ export const TERMS_AND_CONDITIONS = [
 export const WARRANTY_SUMMARY = [
   'Fabric: 1 Year Limited Warranty',
   'Motor: 3 Years Limited Warranty',
-  'Remote: 3 Months Limited Warranty'
+  'Remote: 3 Months Limited Warranty',
+  'Solar Panel: 1 Year Limited Warranty'
 ];
 
 export const WARRANTY_SECTIONS = [
@@ -33,7 +34,8 @@ export const WARRANTY_SECTIONS = [
     title: '1. Manufacturing Defects (Covered)',
     bullets: [
       'Any fabric discoloration or malfunction in the blinds due to manufacturing defects will be covered under warranty within 1 year from the date of installation.',
-      'For motorized systems, any functional issues with the motor will be covered under warranty for up to 3 years, and with the remote for up to 3 months, subject to proper usage.'
+      'For motorized systems, any functional issues with the motor will be covered under warranty for up to 3 years, and with the remote for up to 3 months, subject to proper usage.',
+      'Solar panels are covered under warranty for 1 year from the date of installation against manufacturing defects, subject to proper usage.'
     ],
     notes: [
       'Note: If the motor battery is not charged and drains completely, the motor may reset and lose its connection with the remote. Re-pairing the motor with the remote in this case is the client’s responsibility. We will provide instructions on how to re-pair it, but a service visit for this is not included under warranty.'

@@ -116,10 +116,11 @@ test('old saved quote (no fabricInput, legacy solar, no snapshot flag) works', (
 });
 
 test('no Unit Price column -> only the Grand Total (no breakdown, no payments)', () => {
+  // (plus how many remotes come with the motors - a count, not money; 2026-12-10)
   const m = buildInvoiceModel(exactQuote(), { docType: 'quote', columns: ['itemNo', 'location', 'motorSmart'] });
-  assert.deepEqual(labels(m), ['Grand Total']);
+  assert.deepEqual(labels(m), ['Remotes included', 'Grand Total']);
   const o = buildInvoiceModel(optionQuote(), { docType: 'quote', columns: ['location', 'width'] });
-  assert.deepEqual(labels(o), ['Grand Total', 'If all Roller', 'If all Zebra']);
+  assert.deepEqual(labels(o), ['Remotes included', 'Grand Total', 'If all Roller', 'If all Zebra']);
 });
 
 test('motor types from a measurement sheet show on the quote too', () => {

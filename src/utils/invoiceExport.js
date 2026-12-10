@@ -10,6 +10,7 @@ import { quoteCassetteLabel } from './cassette';
 import { INVOICE_BUSINESS, TERMS_AND_CONDITIONS, WARRANTY_SUMMARY, WARRANTY_SECTIONS } from './invoiceContent';
 import zebraLogoUrl from '../assets/zebra-logo.png';
 import { isSmallMotor, SMALL_MOTOR_INVOICE_LABEL, smallMotorClientCost } from './smallMotor';
+import { invoiceRemotes, remoteText } from './invoiceRemotes';
 
 const isRangeOverride = (v) => v !== null && typeof v === 'object' && typeof v.min === 'number' && typeof v.max === 'number';
 
@@ -82,6 +83,11 @@ export function buildInvoiceLineItems(quote, { motorLabels = null } = {}) {
       for (let i = 0; i < quantity; i++) {
         items.push({
           location: room.name || 'Room',
+          // Which window this is (for the remote column): the group's price
+          // key and the window's place in the group, plus its room.
+          roomId: room.id,
+          priceKey,
+          windowIdx: i,
           width: group.width || '',
           height: group.height || '',
           motorSmart: group.controlType === 'Motor' ? 'Smart' : 'Manual',
@@ -277,6 +283,9 @@ export const INVOICE_COLUMNS = [
   // it (owner's request, 2026-11-16). It never appears without Blind Type.
   { key: 'fabric', label: 'Fabric No', align: 'center', weight: 1.1, needs: 'blindType' },
   { key: 'motorSmart', label: 'Manual/Smart', align: 'center', weight: 1.4 },
+  // The remote + channel of each motorized window (owner's request,
+  // 2026-12-10). Left out by itself when the quote has no motors.
+  { key: 'remote', label: 'Remote', align: 'center', weight: 1.6 },
   // Optional (owner's request, 2026-11-24): the cassette chosen on the quote.
   { key: 'cassette', label: 'Cassette', align: 'center', weight: 1.8 },
   { key: 'unitPrice', label: 'UNIT PRICE', align: 'right', weight: 1.4 }
@@ -284,7 +293,7 @@ export const INVOICE_COLUMNS = [
 
 // Used the first time (before the owner has made a choice on this phone):
 // the columns of the business's reference invoice.
-export const DEFAULT_INVOICE_COLUMN_KEYS = ['itemNo', 'location', 'count', 'width', 'height', 'motorSmart', 'unitPrice'];
+export const DEFAULT_INVOICE_COLUMN_KEYS = ['itemNo', 'location', 'count', 'width', 'height', 'motorSmart', 'remote', 'unitPrice'];
 
 /**
  * Turns any saved/passed column choice into a safe, ordered list of known
@@ -317,11 +326,29 @@ function invoiceCellText(key, it, idx, isQuote = false) {
       return it.solar ? `${base}+Solar` : base;
     }
     case 'cassette': return blankIfMissing(it.cassette);
+    case 'remote': return blankIfMissing(it.remoteText);
     // The quote shows a still-estimated window as its range; the invoice
     // always prints the low end (it warns about that before creating).
     case 'unitPrice': return isQuote ? fmtMaybeRange(it.unitPrice, it.unitPriceMax) : `$${formatMoney(it.unitPrice)}`;
     default: return '';
   }
+}
+
+/**
+ * Remotes for the table and totals: sets each item's remoteText, drops the
+ * Remote column when no window is motorized (it would be all blank), and
+ * returns the "Remotes included" totals row (or null).
+ */
+function applyRemotes(items, columnKeys, sheetRemotes) {
+  const info = invoiceRemotes(items, sheetRemotes);
+  items.forEach((it, i) => { it.remoteText = remoteText(info.perItem[i]); });
+  let keys = columnKeys;
+  if (info.source === 'none' && keys.includes('remote')) {
+    const without = keys.filter(k => k !== 'remote');
+    if (without.length >= 2) keys = without;
+  }
+  const row = info.count > 0 ? { label: 'Remotes included', value: String(info.count), bold: true } : null;
+  return { keys, row, info };
 }
 
 /**
@@ -340,8 +367,8 @@ function invoiceCellText(key, it, idx, isQuote = false) {
  * "Discount" (or "Price adjustment" if the agreed price is higher) line
  * makes it add up exactly to finalPrice.
  */
-export function buildInvoiceModel(quote, { advanceAmount = 0, discountAmount = 0, columns, finalPrice = null, motorLabels = null, docType = 'invoice' } = {}) {
-  if (docType === 'quote') return buildQuoteDocModel(quote, { discountAmount, columns, motorLabels });
+export function buildInvoiceModel(quote, { advanceAmount = 0, discountAmount = 0, columns, finalPrice = null, motorLabels = null, remotes = null, docType = 'invoice' } = {}) {
+  if (docType === 'quote') return buildQuoteDocModel(quote, { discountAmount, columns, motorLabels, remotes });
   const useFinalPrice = typeof finalPrice === 'number' && Number.isFinite(finalPrice) && finalPrice >= 0;
   if (useFinalPrice) discountAmount = 0;
   const { items } = buildInvoiceLineItems(quote, { motorLabels });
@@ -351,7 +378,7 @@ export function buildInvoiceModel(quote, { advanceAmount = 0, discountAmount = 0
     total, taxRate, salesTax, otherExpensesAmount, otherExpensesLabel, grandTotal
   } = computeInvoiceTotals(quote, items, { advanceAmount, discountAmount });
 
-  const columnKeys = normalizeInvoiceColumns(columns || DEFAULT_INVOICE_COLUMN_KEYS);
+  const { keys: columnKeys, row: remotesRow } = applyRemotes(items, normalizeInvoiceColumns(columns || DEFAULT_INVOICE_COLUMN_KEYS), remotes);
   const cols = columnKeys.map(k => INVOICE_COLUMNS.find(c => c.key === k));
   const rows = items.map((it, idx) => cols.map(c => invoiceCellText(c.key, it, idx)));
   // Smart and solar windows are highlighted (whole row) so they're easy to
@@ -362,7 +389,8 @@ export function buildInvoiceModel(quote, { advanceAmount = 0, discountAmount = 0
     highlightKey: ['smart', 'solar'].filter(k => kinds.includes(k)).map(k => ROW_HIGHLIGHTS[k])
   };
 
-  const summary = [];
+  // How many remotes the client gets, first in the totals (not money).
+  const summary = remotesRow ? [remotesRow] : [];
   const showsUnitPrice = columnKeys.includes('unitPrice');
   // No Unit Price column -> no breakdown at all (the owner's rule): just
   // Grand Total (agreed price, or the calculated one incl. tax/discount),
@@ -413,11 +441,11 @@ export function buildInvoiceModel(quote, { advanceAmount = 0, discountAmount = 0
  * buildInvoiceLineItems/computeInvoiceTotals/estimateOptionTotals, so it
  * matches the quote screen and the Price Breakdown Excel exactly.
  */
-function buildQuoteDocModel(quote, { discountAmount = 0, columns, motorLabels = null }) {
+function buildQuoteDocModel(quote, { discountAmount = 0, columns, motorLabels = null, remotes = null }) {
   const discount = typeof discountAmount === 'number' && Number.isFinite(discountAmount) && discountAmount > 0 ? discountAmount : 0;
   const { items, hasRangePricing } = buildInvoiceLineItems(quote, { motorLabels });
   const totals = computeInvoiceTotals(quote, items, { discountAmount: discount });
-  const columnKeys = normalizeInvoiceColumns(columns || DEFAULT_INVOICE_COLUMN_KEYS);
+  const { keys: columnKeys, row: remotesRow } = applyRemotes(items, normalizeInvoiceColumns(columns || DEFAULT_INVOICE_COLUMN_KEYS), remotes);
   const cols = columnKeys.map(k => INVOICE_COLUMNS.find(c => c.key === k));
   const rows = items.map((it, idx) => cols.map(c => invoiceCellText(c.key, it, idx, true)));
   const kinds = items.map(rowHighlightKind);
@@ -426,7 +454,7 @@ function buildQuoteDocModel(quote, { discountAmount = 0, columns, motorLabels = 
     highlightKey: ['smart', 'solar'].filter(k => kinds.includes(k)).map(k => ROW_HIGHLIGHTS[k])
   };
 
-  const summary = [];
+  const summary = remotesRow ? [remotesRow] : [];
   if (columnKeys.includes('unitPrice')) {
     if (totals.motorCount > 0) summary.push({ label: `Motor windows ${totals.motorCount}*$${formatMoney(totals.effectiveMotorCost)}`, value: `$${formatMoney(totals.motorGrandTotal)}` });
     if (totals.smallMotorCount > 0) summary.push({ label: `${SMALL_MOTOR_INVOICE_LABEL} windows ${totals.smallMotorCount}*$${formatMoney(totals.effectiveSmallMotorCost)}`, value: `$${formatMoney(totals.smallMotorGrandTotal)}` });
