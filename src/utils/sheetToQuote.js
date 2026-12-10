@@ -25,6 +25,7 @@
 import { getLocationLabel, isManualMotor } from './measurementUtils';
 import { quoteCassetteFromRow } from './cassette';
 import { SMALL_MOTOR, SMALL_MOTOR_SHEET_TYPE } from './smallMotor';
+import { motorOnlyItemsFromRows } from './motorOnly';
 
 const BLANK_GROUP = { id: 1, quantity: '', width: '', height: '', controlType: 'Manual', solar: false, mount: 'Inside', surchargeOverride: null, cassette: '', cassetteCustomText: '' };
 
@@ -132,10 +133,14 @@ function roomsFromRowsOnly(rows, detectBlindTypes, nextId) {
  * size) and extraRows = rows added in the sheet that aren't from the quote.
  */
 export function buildRoomsFromSheet(sheet, sourceQuote, detectBlindTypes) {
-  const rows = sheet?.rows || [];
+  const allRows = sheet?.rows || [];
+  // Motor-only rows (no blind) are never windows: they become the quote's
+  // motor-only items, keeping the prices set on the source quote.
+  const rows = allRows.filter(r => !r.motorOnly);
+  const motorOnlyItems = motorOnlyItemsFromRows(allRows, sourceQuote ? sourceQuote.motorOnlyItems : [], sourceQuote ? sourceQuote.pricing : null);
   if (!sourceQuote) {
     let n = 0;
-    return { rooms: roomsFromRowsOnly(rows, detectBlindTypes, () => ++n), unmeasured: 0, extraRows: 0 };
+    return { rooms: roomsFromRowsOnly(rows, detectBlindTypes, () => ++n), unmeasured: 0, extraRows: 0, motorOnlyItems };
   }
 
   const srcRooms = sourceQuote.rooms || [];
@@ -194,7 +199,7 @@ export function buildRoomsFromSheet(sheet, sourceQuote, detectBlindTypes) {
   });
   rooms.push(...roomsFromRowsOnly(leftovers, detectBlindTypes, newId));
 
-  return { rooms, unmeasured, extraRows: extra.length };
+  return { rooms, unmeasured, extraRows: extra.length, motorOnlyItems };
 }
 
 // ---------------------------------------------------------------------------
@@ -294,7 +299,7 @@ export function linkRowsToQuote(rows, quote, parse) {
   rooms.forEach(room => (room.windowGroups || []).forEach((g, i) => left.set(`${room.id}_${i}`, parseInt(g.quantity) || 1)));
   let matched = 0;
   const out = (rows || []).map(row => {
-    if (row.sourceQuoteId) return row;
+    if (row.sourceQuoteId || row.motorOnly) return row;
     // Exact window name first ("Bf nook 3" when the quote already has one room
     // per window, e.g. a version made from an earlier sheet), else every room
     // of the same family ("Bf nook 3" -> "Bf nook").
@@ -372,7 +377,7 @@ export function resolveSheetQuote(sheet, quotes, parse) {
       moved = r.rows; relinked = relinked || r.relinked;
     });
     const isNewer = found.some(q => q.id !== base.id);
-    const matched = relinked ? moved.filter(r => r.sourceQuoteId === base.id).length : undefined;
+    const matched = relinked ? moved.filter(r => r.sourceQuoteId === base.id && !r.motorOnly).length : undefined;
     return {
       quote: base,
       sheet: { ...sheet, rows: moved },

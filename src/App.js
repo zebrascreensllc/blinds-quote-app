@@ -7,6 +7,7 @@ import { getNextVersionNumber, findRestartedVersionChains } from './utils/quoteL
 import { isRangeOverride, normalizeSizeText, sizeTextProblem } from './utils/formatters';
 import { pruneRooms, remapPriceKeysMulti, isBlankGroup, quoteRoomProblems, normalizeQuoteRooms } from './utils/quoteGroups';
 import { buildRoomsFromSheet, resolveSheetQuote } from './utils/sheetToQuote';
+import { sanitizeMotorOnlyItems, newMotorOnlyItem } from './utils/motorOnly';
 import { parseUnits } from './utils/formatters';
 
 // ✅ NEW (Phase 2): Supplier Measurements - fully isolated feature, own files,
@@ -56,7 +57,7 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
   const [editingTableField, setEditingTableField] = useState(null);
   // ✅ FIX: Use null as sentinel for "not edited this session" (distinct from 0 or any real value)
   // activeEditText = the RAW TEXT currently in whichever input is open (text input, not number input - avoids mobile keyboard bugs)
-  const [tableEditValues, setTableEditValues] = useState({ perWindowPrices: {}, motorCost: null, smallMotorCost: null, solarCost: null, taxRate: null, otherExpenses: null, otherExpensesLabel: null, groupEdits: {}, deletedRoomIds: new Set(), deletedGroupKeys: new Set(), addedGroups: {}, hubEdits: null, fabricEdits: {}, clearedPriceKeys: new Set() });
+  const [tableEditValues, setTableEditValues] = useState({ perWindowPrices: {}, motorCost: null, smallMotorCost: null, solarCost: null, taxRate: null, otherExpenses: null, otherExpensesLabel: null, groupEdits: {}, deletedRoomIds: new Set(), deletedGroupKeys: new Set(), addedGroups: {}, hubEdits: null, motorOnlyEdits: null, fabricEdits: {}, clearedPriceKeys: new Set() });
   const [activeEditText, setActiveEditText] = useState('');
   // ✅ NEW: for range-priced windows, editing uses two separate Min/Max boxes
   // instead of one text field with a typed hyphen - simpler and fully
@@ -120,6 +121,7 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
   const hasDraftContent = (data) => {
     if (!data) return false;
     if (data.clientName?.trim() || data.clientPhone?.trim() || data.location?.trim()) return true;
+    if (Array.isArray(data.motorOnlyItems) && data.motorOnlyItems.length > 0) return true;
     return (data.rooms || []).some(room =>
       room.name?.trim() || room.fabricInput?.trim() ||
       room.windowGroups?.some(g => (g.quantity && String(g.quantity).trim()) || g.width?.trim() || g.height?.trim())
@@ -678,7 +680,7 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
   // ✅ CRITICAL FIX: Reset editing state when viewing a different quote
   useEffect(() => {
     // Reset editing state whenever a different quote is selected
-    setTableEditValues({ perWindowPrices: {}, motorCost: null, smallMotorCost: null, solarCost: null, taxRate: null, otherExpenses: null, otherExpensesLabel: null, groupEdits: {}, deletedRoomIds: new Set(), deletedGroupKeys: new Set(), addedGroups: {}, hubEdits: null, fabricEdits: {}, clearedPriceKeys: new Set() });
+    setTableEditValues({ perWindowPrices: {}, motorCost: null, smallMotorCost: null, solarCost: null, taxRate: null, otherExpenses: null, otherExpensesLabel: null, groupEdits: {}, deletedRoomIds: new Set(), deletedGroupKeys: new Set(), addedGroups: {}, hubEdits: null, motorOnlyEdits: null, fabricEdits: {}, clearedPriceKeys: new Set() });
     setEditingTableField(null);
     setActiveEditText('');
     setActiveEditTextMax('');
@@ -768,8 +770,10 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
       return;
     }
     const pruned = pruneRooms(normalizeQuoteRooms(formData.rooms, normalizeSizeText, keepSavedText), (room, group) => isBlankGroup(group));
-    if (pruned.rooms.length === 0) {
-      alert('Please enter at least one window with a width and height.');
+    // Motor-only orders (no blinds) are a quote of their own: no window needed.
+    const cleanMotorOnlyItems = sanitizeMotorOnlyItems(formData.motorOnlyItems);
+    if (pruned.rooms.length === 0 && cleanMotorOnlyItems.length === 0) {
+      alert('Please enter at least one window with a width and height, or add a motor-only item.');
       return;
     }
     const cleanRooms = pruned.rooms;
@@ -798,7 +802,7 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
     setIsGeneratingQuote(true);
     try {
     // Determine quote name prefix based on ACTUAL FABRICS entered, not selected blind types
-    const quoteNamePrefix = getQuoteNamePrefix(cleanRooms, PRICING_DATA);
+    const quoteNamePrefix = cleanRooms.length > 0 ? getQuoteNamePrefix(cleanRooms, PRICING_DATA) : 'Motors';
     
     // ✅ BUGFIX: `quotes` was missing here, which threw a TypeError and silently
     // broke quote creation entirely. Always pass the quotes array.
@@ -837,6 +841,8 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
       rooms: cleanRooms,
       // The form lets the hub quantity box be empty while typing; never save it empty.
       hub: sanitizeHub(restFormData.hub),
+      // Motor-only items (no blinds): always an array, each with its own price.
+      motorOnlyItems: cleanMotorOnlyItems,
       // Identity fields come AFTER the spread so they can never be clobbered
       id: uniqueId,
       lineageId: editingQuote ? (editingQuote.lineageId || editingQuote.id) : uniqueId,
@@ -922,6 +928,7 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
       location: '',
       date: new Date().toISOString().split('T')[0],
       hub: DEFAULT_HUB,
+      motorOnlyItems: [],
       otherExpensesAmount: 0,
       otherExpensesLabel: '',
       rooms: [{
@@ -1013,6 +1020,7 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
         location: quote.location || '',
         date: quote.date || new Date().toISOString().split('T')[0],
         hub: sanitizeHub(quote.hub),
+        motorOnlyItems: sanitizeMotorOnlyItems(quote.motorOnlyItems),
         // ✅ NEW: prefill from whatever was already set (either at the
         // original creation, or edited later from the pricing screen) - see
         // generateQuote() for how this merges back into editedPrices.
@@ -1047,6 +1055,9 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
         location: quote.location || '',
         date: new Date().toISOString().split('T')[0],
         hub: sanitizeHub(quote.hub),
+        // A motor-only order is part of the job itself (like its windows), so
+        // a duplicate keeps it - with fresh ids.
+        motorOnlyItems: sanitizeMotorOnlyItems(quote.motorOnlyItems).map(it => ({ ...it, id: newMotorOnlyItem(it.kind).id })),
         // Deliberately NOT carried forward - same reasoning as editedPrices
         // never carrying to a duplicate (see the doc comment above): a charge
         // specific to the original job (e.g. old blind removal) shouldn't
@@ -1084,12 +1095,13 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
 
       if (resolved.quote) {
         const quote = resolved.quote;
-        const { rooms, unmeasured, extraRows } = buildRoomsFromSheet(resolved.sheet, quote, detect);
+        const { rooms, unmeasured, extraRows, motorOnlyItems } = buildRoomsFromSheet(resolved.sheet, quote, detect);
         const label = quote.quoteName || `${quote.clientName} ${quote.version || ''}`.trim();
         const notes = [];
         if (quote.trashedAt) notes.push('Note: that quote is in Trash.');
         if (unmeasured > 0) notes.push(`${unmeasured} window${unmeasured === 1 ? ' has' : 's have'} no measurement yet and keep${unmeasured === 1 ? 's' : ''} the quote's size.`);
-        const total = (sheet.rows || []).length;
+        // Motor-only rows aren't windows: they become the quote's motor-only items.
+        const total = (sheet.rows || []).filter(r => !r.motorOnly).length;
         if (resolved.how === 'newer') notes.push(`This sheet was made from "${resolved.fromName}"; the newest version is used so later price changes are kept.`);
         if (typeof resolved.matched === 'number') {
           // Windows were lined up with the quote by room name and size.
@@ -1100,14 +1112,14 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
         const message = (resolved.how === 'client' ? `This client already has a quote: "${label}".\n\n` : '') +
           `Make a new version of "${label}" using this sheet's measurements?\n\n` +
           `Client name, phone, address, hub, other expenses and your saved prices are copied from that quote. ` +
-          `Window sizes, fabric, motor and solar come from this sheet.` +
+          `Window sizes, fabric, motor and solar${motorOnlyItems.length ? ', and the motor-only items,' : ''} come from this sheet.` +
           (notes.length ? `\n\n${notes.join('\n')}` : '') +
           `\n\nYou can review everything before saving.`;
         const useQuote = window.confirm(message);
         // Blank sheet: Cancel still lets them make a separate new quote below.
         if (!useQuote && resolved.how !== 'client') return;
         if (useQuote) {
-          if (rooms.length === 0) {
+          if (rooms.length === 0 && motorOnlyItems.length === 0) {
             alert('This sheet has no windows to put on a quote.');
             return;
           }
@@ -1119,9 +1131,14 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
             location: quote.location || '',
             date: quote.date || new Date().toISOString().split('T')[0],
             hub: sanitizeHub(quote.hub),
+            motorOnlyItems,
             otherExpensesAmount: typeof quote.editedPrices?.otherExpenses?.amount === 'number' ? quote.editedPrices.otherExpenses.amount : 0,
             otherExpensesLabel: quote.editedPrices?.otherExpenses?.label || '',
-            rooms
+            // A motors-only sheet still gets one empty room to type into (left out on save).
+            rooms: rooms.length > 0 ? rooms : [{
+              id: 1, name: '', fabricInput: '', blindTypes: ['Roller'],
+              windowGroups: [{ id: 1, quantity: '', width: '', height: '', controlType: 'Manual', solar: false, mount: 'Inside', surchargeOverride: null, cassette: '', cassetteCustomText: '' }]
+            }]
           });
           setEditingQuote(quote);
           setCurrentView('bulkQuote');
@@ -1136,15 +1153,16 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
         : resolved.reason === 'missing'
           ? 'The quote this sheet came from no longer exists.\n\n'
           : '';
-      if (!window.confirm(`${why}Build a new quote from this sheet's windows (location, size, fabric, motor, solar)?\n\nYou'll still need to add the client's phone number and review pricing before generating the quote.`)) return;
+      if (!window.confirm(`${why}Build a new quote from this sheet's windows (location, size, fabric, motor, solar, motor-only items)?\n\nYou'll still need to add the client's phone number and review pricing before generating the quote.`)) return;
 
-      const { rooms } = buildRoomsFromSheet(sheet, null, detect);
+      const { rooms, motorOnlyItems } = buildRoomsFromSheet(sheet, null, detect);
       setFormData({
         clientName: sheet.clientNames?.[0] || '',
         clientPhone: '',
         location: sheet.address || '',
         date: new Date().toISOString().split('T')[0],
         hub: DEFAULT_HUB,
+        motorOnlyItems,
         otherExpensesAmount: 0,
         otherExpensesLabel: '',
         rooms: rooms.length > 0 ? rooms : [{
