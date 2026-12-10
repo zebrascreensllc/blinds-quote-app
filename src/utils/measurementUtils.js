@@ -103,6 +103,54 @@ export const MOUNT_OPTIONS = [
 ];
 export const DEFAULT_MOUNT = 'Inside';
 
+// ---- Per-window Mount / Side (2026-12-10, owner's request) ----------------
+// The window card in Supplier Measurements sets these right next to width and
+// height. They write the SAME fields, with the SAME side effects, as the bulk
+// Mount / Motor Side / Chain Side tools, so both ways of changing a window
+// always agree.
+
+// Which side field a window uses: motorSide for a motorized window, chainSide
+// for a Manual (chain) one - the same split buildRowExportFields reads.
+export function sideFieldFor(row) {
+  return isManualMotor(row.motor) ? 'chainSide' : 'motorSide';
+}
+
+// 'Left' or 'Right' (Right = '' = the default, never exported).
+export function windowSide(row) {
+  return row[sideFieldFor(row)] === 'Left' ? 'Left' : 'Right';
+}
+
+// Patch for updateRow. Only the window's own side field is written.
+export function sidePatch(row, side) {
+  return { [sideFieldFor(row)]: side === 'Left' ? 'Left' : '' };
+}
+
+// Patch for updateRow. Like the bulk tool, any mount other than Extended
+// Brackets clears the bracket count so a stale number can't follow the
+// window; staying on Extended Brackets keeps the count already typed.
+export function mountPatch(row, mount) {
+  const keepCount = mount === EXTENDED_BRACKETS_MOUNT && row.mount === EXTENDED_BRACKETS_MOUNT;
+  return { mount, extendedBrackets: keepCount ? (row.extendedBrackets ?? null) : null };
+}
+
+// Choices for the window card's Mount dropdown: the standard list, plus the
+// window's current mount when it is a custom one typed in the bulk tool (so
+// the dropdown shows it instead of silently showing a different mount).
+export function mountChoicesFor(row) {
+  const current = row.mount || DEFAULT_MOUNT;
+  return MOUNT_OPTIONS.includes(current) ? MOUNT_OPTIONS : [...MOUNT_OPTIONS, current];
+}
+
+// Short note for a collapsed window card, listing only what is NOT default,
+// e.g. "Outside - No deduction · Chain Left". '' when everything is default.
+export function windowMountSideNote(row) {
+  const parts = [];
+  const mount = row.mount || DEFAULT_MOUNT;
+  if (mount !== DEFAULT_MOUNT) parts.push(mountDisplay({ ...row, mount }));
+  if (windowSide(row) === 'Left') parts.push(`${sideFieldFor(row) === 'chainSide' ? 'Chain' : 'Motor'} Left`);
+  return parts.join(' · ');
+}
+
 // Same-room size difference beyond this (in inches) gets flagged as a likely typo.
 // Tuned against a real example: siblings within ~1/16"-1/8" of each other are normal,
 // a window off by 13/16" from the rest of its room is almost always a mistake.
