@@ -80,6 +80,8 @@ export default function QuoteDetailScreen({
   priceEditMode,
   quotes,
   safeDeleteQuotes,
+  autoOpenInvoiceFor = null,
+  clearAutoOpenInvoice = () => {},
   selectedQuote,
   setActiveEditText,
   setActiveEditTextMax,
@@ -1144,6 +1146,8 @@ export default function QuoteDetailScreen({
             grandMin={grandMin}
             loadQuoteForEdit={loadQuoteForEdit}
             safeDeleteQuotes={safeDeleteQuotes}
+            autoOpenInvoiceFor={autoOpenInvoiceFor}
+            clearAutoOpenInvoice={clearAutoOpenInvoice}
             selectedQuote={selectedQuote}
             setCopiedId={setCopiedId}
             setSelectedQuote={setSelectedQuote}

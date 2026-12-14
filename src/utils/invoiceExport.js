@@ -82,6 +82,8 @@ export function buildInvoiceLineItems(quote, { motorLabels = null } = {}) {
       const groupLabels = (motorLabels && Array.isArray(motorLabels[priceKey])) ? motorLabels[priceKey] : [];
       for (let i = 0; i < quantity; i++) {
         items.push({
+          // Which saved window this row is (perWindowPrices key); not shown.
+          priceKey,
           location: room.name || 'Room',
           width: group.width || '',
           height: group.height || '',

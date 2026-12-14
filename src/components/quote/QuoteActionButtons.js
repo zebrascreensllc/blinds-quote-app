@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Copy, Check, Edit2, Trash2, Share2, Files, Archive } from 'lucide-react';
 import { buildInvoiceLineItems } from '../../utils/invoiceExport';
 import InvoiceDialog from './InvoiceDialog';
@@ -21,6 +21,10 @@ export default function QuoteActionButtons({
   grandMin,
   loadQuoteForEdit,
   safeDeleteQuotes,
+  // "Create Invoice from this Sheet" opens this quote with the invoice
+  // sheet already open (same checks as tapping Create Invoice).
+  autoOpenInvoiceFor = null,
+  clearAutoOpenInvoice = () => {},
   selectedQuote,
   setCopiedId,
   setSelectedQuote,
@@ -46,6 +50,36 @@ export default function QuoteActionButtons({
   // Client QUOTE as PDF/Word (owner's request, 2026-11-24): the same sheet
   // as Create Invoice in kind="quote" mode.
   const [showQuoteDocDialog, setShowQuoteDocDialog] = useState(false);
+  const startInvoice = () => {
+    // Invoice (PDF or Word) matching the business's reference
+    // template - one line per window with the columns the owner
+    // picks, Motor/Solar/Hub as their own summary lines, then Total/
+    // Tax/Discount/Grand Total/Advance/Remaining Balance, then the
+    // fixed Terms & Conditions / Warranty Coverage pages.
+    if (stopIfUnsaved('invoice')) return;
+    const { hasRangePricing } = buildInvoiceLineItems(selectedQuote);
+    if (hasRangePricing) {
+      // Rooms still choosing between blind types (e.g. Roller vs Zebra) are
+      // the case most worth stopping on: the invoice would quietly quote
+      // the cheapest option as if it were final.
+      const undecided = (selectedQuote.rooms || []).some(isOptionRoom);
+      const extra = undecided ? '\n\nSome rooms are also still choosing between blind types - use "Client chose..." on the quote first if the client has decided.' : '';
+      if (!window.confirm(`Some windows still show an estimated price range (no exact fabric picked yet). The invoice will use the low end of that range for those windows.${extra}\n\nContinue anyway?`)) return;
+    }
+
+    // Columns, advance, discount and PDF-or-Word are all picked on
+    // one sheet (InvoiceDialog) instead of a chain of prompts.
+    setShowInvoiceDialog(true);
+  };
+  // Opened from "Create Invoice from this Sheet": open the invoice once.
+  const autoOpenedRef = useRef(null);
+  useEffect(() => {
+    if (!autoOpenInvoiceFor || autoOpenInvoiceFor !== selectedQuote?.id || autoOpenedRef.current === autoOpenInvoiceFor) return;
+    autoOpenedRef.current = autoOpenInvoiceFor;
+    clearAutoOpenInvoice();
+    startInvoice();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoOpenInvoiceFor, selectedQuote?.id]);
   return (
     <>
       {showInvoiceDialog && (
@@ -65,27 +99,7 @@ export default function QuoteActionButtons({
       </button>
 
       <button
-        onClick={async () => {
-          // Invoice (PDF or Word) matching the business's reference
-          // template - one line per window with the columns the owner
-          // picks, Motor/Solar/Hub as their own summary lines, then Total/
-          // Tax/Discount/Grand Total/Advance/Remaining Balance, then the
-          // fixed Terms & Conditions / Warranty Coverage pages.
-          if (stopIfUnsaved('invoice')) return;
-          const { hasRangePricing } = buildInvoiceLineItems(selectedQuote);
-          if (hasRangePricing) {
-            // Rooms still choosing between blind types (e.g. Roller vs Zebra) are
-            // the case most worth stopping on: the invoice would quietly quote
-            // the cheapest option as if it were final.
-            const undecided = (selectedQuote.rooms || []).some(isOptionRoom);
-            const extra = undecided ? '\n\nSome rooms are also still choosing between blind types - use "Client chose..." on the quote first if the client has decided.' : '';
-            if (!window.confirm(`Some windows still show an estimated price range (no exact fabric picked yet). The invoice will use the low end of that range for those windows.${extra}\n\nContinue anyway?`)) return;
-          }
-
-          // Columns, advance, discount and PDF-or-Word are all picked on
-          // one sheet (InvoiceDialog) instead of a chain of prompts.
-          setShowInvoiceDialog(true);
-        }}
+        onClick={startInvoice}
         style={{ width: '100%', padding: '12px', marginBottom: '12px', borderRadius: '8px', fontWeight: 'bold', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', fontSize: '14px', background: '#0e7490', color: '#fff', border: 'none', cursor: 'pointer' }}
       >
         🧾 Create Invoice (PDF or Word)

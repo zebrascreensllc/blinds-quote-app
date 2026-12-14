@@ -1,14 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
 
 import { PRICING_DATA } from './data/pricingData';
-import { getPricingSnapshot, DEFAULT_HUB } from './utils/constants';
-import { getQuoteNamePrefix, autoDetectBlindTypes } from './utils/pricing';
-import { getNextVersionNumber, findRestartedVersionChains } from './utils/quoteLineage';
-import { isRangeOverride, normalizeSizeText, sizeTextProblem } from './utils/formatters';
-import { pruneRooms, remapPriceKeysMulti, isBlankGroup, quoteRoomProblems, normalizeQuoteRooms } from './utils/quoteGroups';
+import { DEFAULT_HUB } from './utils/constants';
+import { autoDetectBlindTypes } from './utils/pricing';
+import { findRestartedVersionChains } from './utils/quoteLineage';
 import { buildRoomsFromSheet, resolveSheetQuote } from './utils/sheetToQuote';
+import { prepareQuoteSave, buildQuoteData, sanitizeHub } from './utils/quoteSave';
+import { planSheetInvoice, sheetVersionFormData } from './utils/sheetInvoice';
 import { sanitizeMotorOnlyItems, newMotorOnlyItem } from './utils/motorOnly';
-import { parseUnits } from './utils/formatters';
+import { parseUnits, formatMoney } from './utils/formatters';
 
 // ✅ NEW (Phase 2): Supplier Measurements - fully isolated feature, own files,
 // own storage key. Only reads the `quotes` array (never writes it) to build
@@ -740,59 +740,20 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
     // (blank = 1), width and height both present and readable. Sizes are
     // tidied (35-1/2 / 35½ -> 35 1/2); on Edit an untouched size keeps its
     // saved text so the older quote's price never shifts on its own.
-    const savedRoomsById = new Map(((editingQuote && editingQuote.rooms) || []).map(r => [r.id, r]));
-    const keepSavedText = (room, group, field) => {
-      if (!editingQuote || typeof group._origIdx !== 'number') return undefined;
-      const savedGroup = savedRoomsById.get(room.id)?.windowGroups?.[group._origIdx];
-      return savedGroup ? savedGroup[field] : undefined;
-    };
-    const checkSize = (room, group, field) => {
-      const saved = keepSavedText(room, group, field);
-      if (saved !== undefined && String(saved) === String(group[field] ?? '') && String(saved).trim()) return null;
-      return sizeTextProblem(group[field]);
-    };
-    const roomsToCheck = formData.rooms.map(r => ({ ...r, windowGroups: (r.windowGroups || []).filter(g => !isBlankGroup(g)) }));
-    const problems = [];
-    roomsToCheck.forEach(r => {
-      const found = quoteRoomProblems([r], () => null);
-      problems.push(...found);
-      const roomName = String(r.name || '').trim() || 'A room';
-      r.windowGroups.forEach((g, gi) => {
-        const where = r.windowGroups.length > 1 ? `${roomName}, size ${gi + 1}` : roomName;
-        ['width', 'height'].forEach(field => {
-          const pr = checkSize(r, g, field);
-          if (pr) problems.push(`${where}: ${field} ${pr === 'missing' ? 'is missing' : `"${g[field]}" ${pr}`}`);
-        });
-      });
-    });
-    if (problems.length > 0) {
+    // The checks and the rooms to save live in utils/quoteSave.js, shared
+    // with "Create Invoice from this Sheet" so both save by the same rules.
+    const prepared = prepareQuoteSave(formData, editingQuote);
+    if (prepared.problems.length > 0) {
+      const problems = prepared.problems;
       alert(`Please fix these before saving:\n\n${problems.slice(0, 8).map(p => `• ${p}`).join('\n')}${problems.length > 8 ? `\n...and ${problems.length - 8} more` : ''}\n\nSizes are in inches, e.g. 35, 35 1/2, 35.5 or 2'11".`);
       return;
     }
-    const pruned = pruneRooms(normalizeQuoteRooms(formData.rooms, normalizeSizeText, keepSavedText), (room, group) => isBlankGroup(group));
-    // Motor-only orders (no blinds) are a quote of their own: no window needed.
-    const cleanMotorOnlyItems = sanitizeMotorOnlyItems(formData.motorOnlyItems);
-    if (pruned.rooms.length === 0 && cleanMotorOnlyItems.length === 0) {
+    if (prepared.empty) {
       alert('Please enter at least one window with a width and height, or add a motor-only item.');
       return;
     }
-    const cleanRooms = pruned.rooms;
-    // Multi: one saved group may have been split into several in the form (Generate
-    // Quote from a measurement sheet) - every piece keeps the window's price.
-    const savedPricesRemapped = editingQuote ? remapPriceKeysMulti(editingQuote.editedPrices?.perWindowPrices, pruned.keyTargets) : {};
+    const { staleRangeKeys } = prepared;
 
-    const staleRangeKeys = [];
-    if (editingQuote) {
-      const savedPrices = savedPricesRemapped;
-      cleanRooms.forEach(room => {
-        const hasExactFabric = (room.fabricInput || '').split(',').some(f => f.trim());
-        if (!hasExactFabric) return;
-        (room.windowGroups || []).forEach((group, groupIdx) => {
-          const priceKey = `${room.id}_${groupIdx}`;
-          if (isRangeOverride(savedPrices[priceKey])) staleRangeKeys.push(priceKey);
-        });
-      });
-    }
     let clearStaleRanges = false;
     if (staleRangeKeys.length > 0) {
       const plural = staleRangeKeys.length > 1;
@@ -801,97 +762,7 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
 
     setIsGeneratingQuote(true);
     try {
-    // Determine quote name prefix based on ACTUAL FABRICS entered, not selected blind types
-    const quoteNamePrefix = cleanRooms.length > 0 ? getQuoteNamePrefix(cleanRooms, PRICING_DATA) : 'Motors';
-    
-    // ✅ BUGFIX: `quotes` was missing here, which threw a TypeError and silently
-    // broke quote creation entirely. Always pass the quotes array.
-    // ✅ BUGFIX (2026-11-14): an edit continues its OWN quote's version chain
-    // (by lineageId), not whatever the typed name + address happens to have -
-    // correcting "Harshita" to "Harshitha" on v7 used to save v1, not v8.
-    const editingLineageId = editingQuote ? (editingQuote.lineageId || editingQuote.id) : null;
-    const newVersion = `v${getNextVersionNumber(formData.clientName, formData.location, quotes, editingLineageId)}`;
-    
-    // Create quote name based on fabrics
-    const quoteName = `${formData.clientName}-${formData.location}-${quoteNamePrefix}-quote-${newVersion}`;
-    
-    // Capture pricing snapshot once for all quotes
-    const pricingSnapshot = getPricingSnapshot();
-
-    // Create a SINGLE quote (not multiple)
-    // ✅ CRITICAL BUGFIX (data loss): previously a new version REUSED editingQuote.id,
-    // so every version of a quote shared one ID. Because delete matches on ID,
-    // deleting one version silently deleted EVERY version sharing that ID —
-    // which is how a whole client folder disappeared. Every version now gets a
-    // guaranteed-unique ID. `lineageId` preserves the "same quote" relationship
-    // for grouping/history without ever being used to match deletions.
-    const uniqueId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-
-    // ✅ NEW: Other Expenses is entered as two flat fields on formData (see
-    // the form's own state above) purely for simple input binding - it's
-    // never meant to live at the quote's top level. Pulled out here so the
-    // spread below can't leave stray otherExpensesAmount/otherExpensesLabel
-    // fields sitting next to editedPrices.otherExpenses, which is the only
-    // place every other consumer (QuoteDetailScreen, invoiceExport, etc.)
-    // actually reads it from.
-    const { otherExpensesAmount, otherExpensesLabel, ...restFormData } = formData;
-
-    const quoteData = {
-      ...restFormData,
-      rooms: cleanRooms,
-      // The form lets the hub quantity box be empty while typing; never save it empty.
-      hub: sanitizeHub(restFormData.hub),
-      // Motor-only items (no blinds): always an array, each with its own price.
-      motorOnlyItems: cleanMotorOnlyItems,
-      // Identity fields come AFTER the spread so they can never be clobbered
-      id: uniqueId,
-      lineageId: editingQuote ? (editingQuote.lineageId || editingQuote.id) : uniqueId,
-      quoteName: quoteName,
-      version: newVersion,
-      // Editing a quote saved before ESTIMATE_BY_BLIND_TYPE existed keeps its old
-      // (all-fabrics) estimate in the new version, so a quote that may already
-      // have been sent doesn't change price just because it was edited.
-      // Same idea for the tall-window S3 PLUS cassette charge: an older quote
-      // keeps not charging it (a cassette CHOSEN in the edit is still charged).
-      pricing: {
-        ...pricingSnapshot,
-        ...((editingQuote && editingQuote.pricing?.ESTIMATE_BY_BLIND_TYPE !== true) ? { ESTIMATE_BY_BLIND_TYPE: false } : {}),
-        ...((editingQuote && editingQuote.pricing?.CHARGE_AUTO_S3_CASSETTE !== true) ? { CHARGE_AUTO_S3_CASSETTE: false } : {})
-      },
-      createdDate: editingQuote ? editingQuote.createdDate : new Date().toISOString(),
-      updatedDate: new Date().toISOString(),
-      status: 'quote',
-      // ✅ BUGFIX (major): quoteData never included editedPrices at all, so
-      // editing a window's dimensions/motor/solar via the form and saving as
-      // a new version silently wiped every manually-adjusted price - motor
-      // cost, solar cost, tax rate, and every per-window override - back to
-      // freshly recalculated defaults, identical to v1. Now carries the
-      // previous version's adjustments forward unchanged.
-      //
-      // One tradeoff worth knowing: if you resize or otherwise change a
-      // SPECIFIC window that already had its own manual price override, that
-      // override carries forward as-is too - it won't automatically reflect
-      // the new size. Worth a quick check on that one window after this kind
-      // of edit; everything else carries forward correctly untouched.
-      //
-      // ✅ NEW: Other Expenses used to only be settable AFTER a quote existed
-      // (via the pricing screen's own editor) - "Generate Quote from this
-      // Sheet" and brand-new Quote Create had no way to set it at all. Now
-      // merges in whatever this form's own Other Expenses fields hold,
-      // preserving every OTHER carried-forward override (motor/solar/tax/
-      // per-window prices) untouched.
-      editedPrices: {
-        ...(editingQuote ? editingQuote.editedPrices : {}),
-        // Per-window prices follow their window to its (possibly new) position;
-        // stale range estimates are removed too when confirmed above.
-        ...(editingQuote ? {
-          perWindowPrices: Object.fromEntries(
-            Object.entries(savedPricesRemapped).filter(([k]) => !(clearStaleRanges && staleRangeKeys.includes(k)))
-          )
-        } : {}),
-        otherExpenses: { amount: otherExpensesAmount || 0, label: (otherExpensesLabel || '').trim() || undefined }
-      }
-    };
+    const { quoteData, quoteNamePrefix, newVersion } = buildQuoteData(formData, editingQuote, quotes, prepared, { clearStaleRanges });
 
     // Create new version without archiving - keep all versions visible
     const result = await updateQuotes([...quotes, quoteData]);
@@ -1008,10 +879,6 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
   // Normalizes hub - older quotes saved before this field existed just
   // won't have it at all, so this fills in the same default a brand new
   // quote starts with rather than leaving it undefined.
-  const sanitizeHub = (hub) => (hub && typeof hub === 'object'
-    ? { included: !!hub.included, quantity: parseInt(hub.quantity) || 1, price: typeof hub.price === 'number' ? hub.price : DEFAULT_HUB.price }
-    : DEFAULT_HUB);
-
   const loadQuoteForEdit = (quote) => {
     try {
       loadIntoForm({
@@ -1123,23 +990,7 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
             alert('This sheet has no windows to put on a quote.');
             return;
           }
-          setFormData({
-            clientName: quote.clientName || '',
-            clientPhone: quote.clientPhone || '',
-            // The quote's own location (not the sheet's address box) - keeps the
-            // quote's address; the new version number follows the quote's lineage.
-            location: quote.location || '',
-            date: quote.date || new Date().toISOString().split('T')[0],
-            hub: sanitizeHub(quote.hub),
-            motorOnlyItems,
-            otherExpensesAmount: typeof quote.editedPrices?.otherExpenses?.amount === 'number' ? quote.editedPrices.otherExpenses.amount : 0,
-            otherExpensesLabel: quote.editedPrices?.otherExpenses?.label || '',
-            // A motors-only sheet still gets one empty room to type into (left out on save).
-            rooms: rooms.length > 0 ? rooms : [{
-              id: 1, name: '', fabricInput: '', blindTypes: ['Roller'],
-              windowGroups: [{ id: 1, quantity: '', width: '', height: '', controlType: 'Manual', solar: false, mount: 'Inside', surchargeOverride: null, cassette: '', cassetteCustomText: '' }]
-            }]
-          });
+          setFormData(sheetVersionFormData(quote, rooms, motorOnlyItems));
           setEditingQuote(quote);
           setCurrentView('bulkQuote');
           return;
@@ -1175,6 +1026,104 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
     } catch (error) {
       console.error('Error generating quote from sheet:', error);
       alert('❌ Could not build a quote from this sheet. Please try again.');
+    }
+  };
+
+  // "Create Invoice from this Sheet" (owner's request, 2026-12-14): the sheet
+  // has the final sizes and fabric, so save them as the quote's next version
+  // WITHOUT the form, keeping each window's quoted price, then open the
+  // invoice. Planned in utils/sheetInvoice.js (same save rules as the form).
+  // Nothing is saved until the owner says OK to the summary.
+  const sheetInvoiceBusyRef = useRef(false);
+  const [autoOpenInvoiceFor, setAutoOpenInvoiceFor] = useState(null);
+  const createInvoiceFromSheet = async (sheet) => {
+    if (sheetInvoiceBusyRef.current) return;
+    sheetInvoiceBusyRef.current = true;
+    try {
+      const deps = { detect: (fabricInput) => autoDetectBlindTypes(fabricInput, PRICING_DATA), parse: parseUnits };
+      let plan = planSheetInvoice(sheet, quotes, deps);
+      if (plan.status === 'noQuote') {
+        if (plan.reason === 'multiple') {
+          alert('This sheet combines several quotes, so it can\'t make one invoice.\n\nOpen each client\'s own quote to make their invoice.');
+          return;
+        }
+        const why = plan.reason === 'missing'
+          ? 'The quote this sheet came from no longer exists'
+          : `No quote was found for "${sheet.clientNames?.[0] || 'this client'}"`;
+        if (window.confirm(`${why}, so there are no prices to put on an invoice yet.\n\nMake the quote from this sheet first (you add the phone number and check the prices), then tap Create Invoice on the quote.\n\nStart the quote now?`)) {
+          generateQuoteFromSheet(sheet);
+        }
+        return;
+      }
+      const label = plan.quote.quoteName || `${plan.quote.clientName} ${plan.quote.version || ''}`.trim();
+      if (plan.status === 'empty') {
+        alert('This sheet has no windows to put on an invoice.');
+        return;
+      }
+      if (plan.status === 'problems') {
+        const problems = plan.problems;
+        alert(`Please fix these on the sheet first:\n\n${problems.slice(0, 8).map(p => `• ${p}`).join('\n')}${problems.length > 8 ? `\n...and ${problems.length - 8} more` : ''}\n\nSizes are in inches, e.g. 35, 35 1/2, 35.5 or 2'11".`);
+        return;
+      }
+      const openInvoice = (quote) => {
+        setSelectedQuote(JSON.parse(JSON.stringify(quote)));
+        setAutoOpenInvoiceFor(quote.id);
+        setCurrentView('history');
+      };
+      if (plan.status === 'unchanged') {
+        if (window.confirm(`"${label}" already has this sheet's sizes, fabric and prices.\n\nOpen its invoice? (No new version is needed.)`)) openInvoice(plan.quote);
+        return;
+      }
+      // A price RANGE typed before the fabric was known: same question as the form.
+      if (plan.staleRangeKeys.length > 0) {
+        const n = plan.staleRangeKeys.length;
+        const clear = window.confirm(`${n} window${n > 1 ? 's have' : ' has a'} manually-set price ESTIMATE${n > 1 ? 's' : ''} (a range) from before a fabric was chosen.\n\nClear ${n > 1 ? 'those estimates' : 'that estimate'} so the invoice uses exact pricing from the sheet's fabric?\n\nCancel keeps the old estimate exactly as it is.`);
+        if (clear) plan = planSheetInvoice(sheet, quotes, deps, { clearStaleRanges: true });
+        if (plan.status === 'unchanged') { openInvoice(plan.quote); return; }
+        if (plan.status !== 'newVersion') return;
+      }
+      const { quoteData, before, after } = plan;
+      const money = (t) => (Math.abs(t.max - t.min) < 0.005 ? `$${formatMoney(t.min)}` : `$${formatMoney(t.min)} - $${formatMoney(t.max)}`);
+      const cents = (n) => Math.round(n * 100) / 100;
+      const diff = cents(after.min) - cents(before.min);
+      const same = Math.abs(diff) < 0.005 && Math.abs(after.max - before.max) < 0.005;
+      const change = same
+        ? '(no change)'
+        : (before.min === before.max && after.min === after.max ? `(${diff > 0 ? '+' : '-'}$${formatMoney(Math.abs(diff))})` : '(changed)');
+      const names = (list) => {
+        const shown = list.slice(0, 4).map(x => x.name || 'Unnamed').join(', ');
+        return list.length > 4 ? `${shown} and ${list.length - 4} more` : shown;
+      };
+      const count = (list) => list.reduce((n, x) => n + x.qty, 0);
+      const lines = [];
+      if (plan.kept > 0) lines.push(`• ${plan.kept} window${plan.kept === 1 ? ' keeps its' : 's keep their'} quoted price`);
+      if (plan.keptManual > 0) lines.push(`• ${plan.keptManual} window${plan.keptManual === 1 ? ' keeps the price' : 's keep the prices'} you set by hand`);
+      if (plan.repriced.length > 0) lines.push(`• ${count(plan.repriced)} window${count(plan.repriced) === 1 ? '' : 's'} priced again because fabric, motor, solar or cassette changed: ${names(plan.repriced)}`);
+      if (plan.added.length > 0) lines.push(`• ${count(plan.added)} new window${count(plan.added) === 1 ? '' : 's'} not on the quote, priced fresh: ${names(plan.added)}`);
+      if (plan.unmeasured > 0) lines.push(`• ${plan.unmeasured} window${plan.unmeasured === 1 ? ' has' : 's have'} no measurement yet and keep${plan.unmeasured === 1 ? 's' : ''} the quote's size`);
+      if (plan.resolved.how === 'client') lines.push('• This sheet was matched to the quote by client name');
+      if (plan.resolved.how === 'newer') lines.push(`• The newest version is used (the sheet was made from "${plan.resolved.fromName}")`);
+      const ok = window.confirm(
+        'Create the invoice from this sheet?\n\n' +
+        `This saves ${quoteData.version} of "${label}" with the sheet's sizes, fabric, motors and cassettes, then opens the invoice.\n\n` +
+        `Grand total: ${money(before)} → ${money(after)} ${change}\n` +
+        (lines.length ? `${lines.join('\n')}\n` : '') +
+        '\nCancel saves nothing.'
+      );
+      if (!ok) return;
+      const result = await updateQuotes([...quotes, quoteData]);
+      if (!result.success) {
+        const reason = result.errors.slice(0, 2).map(e => e.message).join('\n');
+        alert(`⚠️ The new version could not be saved, so no invoice was made.\n\n${reason}\n\nPlease try again in a moment.`);
+        return;
+      }
+      if (result.queued) alert(`✅ Saved ${quoteData.version}.${offlineNote(result)}`);
+      openInvoice(quoteData);
+    } catch (error) {
+      console.error('Error creating invoice from sheet:', error);
+      alert('❌ Could not make the invoice from this sheet. Nothing was saved. Please try again.');
+    } finally {
+      sheetInvoiceBusyRef.current = false;
     }
   };
 
@@ -1254,6 +1203,8 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
             quotes={quotes}
             uid={uid}
             safeDeleteQuotes={safeDeleteQuotes}
+            autoOpenInvoiceFor={autoOpenInvoiceFor}
+            clearAutoOpenInvoice={() => setAutoOpenInvoiceFor(null)}
             selectedQuote={selectedQuote}
             setActiveEditText={setActiveEditText}
             setActiveEditTextMax={setActiveEditTextMax}
@@ -1296,7 +1247,7 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
         )
       )}
       {currentView === 'statistics' && <StatisticsScreen quotes={quotes} setCurrentView={setCurrentView} uid={uid} />}
-      {currentView === 'bulkMeasurements' && <BulkMeasurements quotes={quotes} onBack={() => setCurrentView('menu')} uid={uid} generateQuoteFromSheet={generateQuoteFromSheet} />}
+      {currentView === 'bulkMeasurements' && <BulkMeasurements quotes={quotes} onBack={() => setCurrentView('menu')} uid={uid} generateQuoteFromSheet={generateQuoteFromSheet} createInvoiceFromSheet={createInvoiceFromSheet} />}
       {currentView === 'analysis' && <OrderAnalysis quotes={quotes} onBack={() => setCurrentView('menu')} uid={uid} />}
     </div>
   );

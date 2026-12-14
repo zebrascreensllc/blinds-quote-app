@@ -53,7 +53,7 @@ const exportFileLabel = (sheet) => (sheet.clientNames?.length ? sheet.clientName
 // field (fabric/motor/solar/remote/cassette/mount) in that order, then a
 // review table, matching what was asked for instead of the original's
 // per-row accordion with every field editable in place.
-export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFromSheet }) {
+export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFromSheet, createInvoiceFromSheet }) {
   const [sheets, setSheets] = useState([]);
   const [hasLoaded, setHasLoaded] = useState(false);
   // ✅ NEW: a real report of "Loading your measurement sheets..." sometimes
@@ -895,6 +895,7 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
       activeSheet={activeSheet}
       onBack={() => setScreen('list')}
       generateQuoteFromSheet={generateQuoteFromSheet}
+      createInvoiceFromSheet={createInvoiceFromSheet}
       syncStatus={syncStatus}
       updateActiveSheet={updateActiveSheet}
       updateRow={updateRow}
