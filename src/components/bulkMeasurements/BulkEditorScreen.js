@@ -10,6 +10,7 @@ import {
   CASSETTE_OPTIONS,
   MOUNT_OPTIONS,
   EXTENDED_BRACKETS_MOUNT,
+  parseBracketCount,
   mountDisplay,
   SOLAR_PANEL_OPTIONS,
   validateMeasurementFormat,
@@ -17,6 +18,13 @@ import {
   getLocationLabel,
   getIncompleteFields,
   findRoomsWithMixedFabric,
+  DEFAULT_MOUNT,
+  sideFieldFor,
+  windowSide,
+  sidePatch,
+  mountPatch,
+  mountChoicesFor,
+  windowMountSideNote,
   roomScopeKey,
   buildRowExportFields
 } from '../../utils/measurementUtils';
@@ -80,6 +88,72 @@ function BulkToolPanel({ title, icon, bg, border, accentColor, isOpen, onToggle,
 // for every window, (2)-(9) one bulk-assign tool per remaining field in the
 // order requested, (10) a read-only review table showing everything together,
 // (11) the same Copy/CSV/Excel export as the original feature.
+// Mount + Motor/Chain side for ONE window, on one line right under its width
+// and height (owner, 2026-12-10: these were easy to forget when they only
+// lived in the bulk tools further down). Kept to a single row so the open
+// card grows by one line only: a native dropdown for Mount (the phone's own
+// picker shows the long names in full) and a two-button Right | Left toggle.
+// Non-default choices are tinted yellow, the same as the supplier Excel.
+function WindowMountSide({ row, updateRow }) {
+  const sideField = sideFieldFor(row);
+  const side = windowSide(row);
+  const mount = row.mount || DEFAULT_MOUNT;
+  const isExtended = mount === EXTENDED_BRACKETS_MOUNT;
+  const bracketText = row.extendedBrackets === null || row.extendedBrackets === undefined ? '' : String(row.extendedBrackets);
+  const nonDefault = '1px solid #ca8a04';
+  const segBtn = (value) => {
+    const on = side === value;
+    return (
+      <button
+        type="button"
+        onClick={() => { if (!on) updateRow(row.id, sidePatch(row, value)); }}
+        aria-pressed={on}
+        style={{ flex: 1, minWidth: '48px', padding: '8px 0', fontSize: '13px', fontWeight: 'bold', border: 'none', cursor: 'pointer', background: on ? (value === 'Left' ? '#ca8a04' : '#4b5563') : '#1a1a1a', color: on ? '#fff' : '#888' }}
+      >
+        {value}
+      </button>
+    );
+  };
+  return (
+    <div style={{ marginBottom: '10px' }}>
+      <div style={{ display: 'flex', gap: '10px', alignItems: 'flex-end' }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <label style={labelStyle}>Mount</label>
+          <select
+            value={mount}
+            onChange={(e) => updateRow(row.id, mountPatch(row, e.target.value))}
+            style={{ ...selectStyle, border: mount !== DEFAULT_MOUNT ? nonDefault : selectStyle.border, textOverflow: 'ellipsis' }}
+          >
+            {mountChoicesFor(row).map(opt => <option key={opt} value={opt}>{opt}</option>)}
+          </select>
+        </div>
+        <div style={{ flexShrink: 0 }}>
+          <label style={labelStyle}>{sideField === 'chainSide' ? 'Chain side' : 'Motor side'}</label>
+          <div style={{ display: 'flex', border: side === 'Left' ? nonDefault : '1px solid #444', borderRadius: '6px', overflow: 'hidden' }}>
+            {segBtn('Right')}
+            {segBtn('Left')}
+          </div>
+        </div>
+      </div>
+      {isExtended && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '8px' }}>
+          <label style={{ ...labelStyle, marginBottom: 0, flex: 1 }}>Extended brackets for this window</label>
+          <input
+            type="number"
+            inputMode="numeric"
+            min="1"
+            step="1"
+            placeholder="e.g. 2"
+            value={bracketText}
+            onChange={(e) => updateRow(row.id, { extendedBrackets: e.target.value === '' ? null : e.target.value })}
+            style={{ ...inputStyle, width: '80px', border: parseBracketCount(row.extendedBrackets) ? inputStyle.border : '1px solid #ef4444' }}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function BulkEditorScreen({
   activeSheet,
   onBack,
@@ -244,7 +318,7 @@ export default function BulkEditorScreen({
           📝 Generate Quote from this Sheet
         </button>
 
-        {/* 1. Windows - width/height/comment only. A stacked card per window
+        {/* 1. Windows - width/height, mount + side (one compact row), comment. A stacked card per window
             instead of a table - on a phone-width screen, 4 side-by-side
             table columns can't all fit without horizontal scrolling, which
             is exactly what this section exists to avoid. Accordion, same
@@ -271,6 +345,7 @@ export default function BulkEditorScreen({
             const summaryText = missing.length > 0
               ? `Missing: ${missing.join(', ')}`
               : `${hasFormatError ? '⚠️ Check: ' : ''}${row.width} x ${row.height}`;
+            const mountSideNote = windowMountSideNote(row);
             const summaryColor = missing.length > 0 || hasFormatError ? '#ef4444' : '#4ade80';
 
             return (
@@ -300,6 +375,11 @@ export default function BulkEditorScreen({
                     <span style={{ color: '#888', fontSize: '14px' }}>{isExpanded ? '▼' : '▶'}</span>
                   </button>
                 </div>
+                {/* Collapsed: a non-default mount or a Left side shows under the
+                    window's name, so a missed one is easy to spot at a glance. */}
+                {!isExpanded && mountSideNote && (
+                  <div style={{ padding: '0 12px 10px 12px', marginTop: '-6px', fontSize: '11px', color: '#facc15' }}>{mountSideNote}</div>
+                )}
 
                 {isExpanded && (
                   <div style={{ padding: '0 12px 12px 12px' }}>
@@ -378,6 +458,7 @@ export default function BulkEditorScreen({
                         )}
                       </div>
                     </div>
+                    <WindowMountSide row={row} updateRow={updateRow} />
                     <div style={{ marginBottom: '12px' }}>
                       <label style={labelStyle}>Comment</label>
                       <input
