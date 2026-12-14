@@ -5,7 +5,7 @@ import {
 import { PRICING_DATA } from '../data/pricingData';
 import { SALES_TAX_RATE } from './constants';
 import { calculateGroupQuote, getBlindTypeFromFabric, getHubTotal, estimateBlindTypes, estimateOptionTotals, optionGrandTotals } from './pricing';
-import { formatMoney, formatPrice } from './formatters';
+import { formatMoney, formatPrice, sizeForDisplay } from './formatters';
 import { quoteCassetteLabel } from './cassette';
 import { INVOICE_BUSINESS, TERMS_AND_CONDITIONS, WARRANTY_SUMMARY, WARRANTY_SECTIONS } from './invoiceContent';
 import zebraLogoUrl from '../assets/zebra-logo.png';
@@ -83,8 +83,9 @@ export function buildInvoiceLineItems(quote, { motorLabels = null } = {}) {
       for (let i = 0; i < quantity; i++) {
         items.push({
           location: room.name || 'Room',
-          width: group.width || '',
-          height: group.height || '',
+          // As the client reads sizes ("69 1/2", not the sheet's "69 8/16").
+          width: sizeForDisplay(group.width),
+          height: sizeForDisplay(group.height),
           motorSmart: group.controlType === 'Motor' ? 'Smart' : 'Manual',
           // Small motor: still Smart, but priced on its own line (see computeInvoiceTotals).
           smallMotor: isSmallMotor(group),

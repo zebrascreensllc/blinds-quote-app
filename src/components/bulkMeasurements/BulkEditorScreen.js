@@ -30,6 +30,7 @@ import {
   isMotorOnlyRow
 } from '../../utils/measurementUtils';
 import { MOTOR_ONLY_KINDS, motorOnlySheetType, motorOnlyLabel } from '../../utils/motorOnly';
+import { sizeForDisplay } from '../../utils/formatters';
 
 const inputStyle = { width: '100%', padding: '8px', borderRadius: '6px', fontSize: '13px', background: '#1a1a1a', border: '1px solid #444', color: 'white', boxSizing: 'border-box' };
 const selectStyle = { ...inputStyle, cursor: 'pointer' };
@@ -437,7 +438,7 @@ export default function BulkEditorScreen({
                     ) : (
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '10px' }}>
                       <div>
-                        <label style={labelStyle}>Width{quoted.width !== null && <span style={{ color: '#888', fontWeight: 'normal' }}> (quoted {quoted.width}")</span>}</label>
+                        <label style={labelStyle}>Width{quoted.width !== null && <span style={{ color: '#888', fontWeight: 'normal' }}> (quoted {sizeForDisplay(String(quoted.width))}")</span>}</label>
                         <input
                           type="text"
                           value={row.width}
@@ -451,7 +452,7 @@ export default function BulkEditorScreen({
                           <div style={{ marginTop: '4px' }}>
                             <p style={{ fontSize: '11px', color: '#f59e0b' }}>
                               {quoted.width !== null
-                                ? `⚠️ Different from the other windows quoted at width ${quoted.width}" in "${row.locationBase}".`
+                                ? `⚠️ Different from the other windows quoted at width ${sizeForDisplay(String(quoted.width))}" in "${row.locationBase}".`
                                 : `⚠️ Different from others in "${row.locationBase}".`}
                             </p>
                             <button onClick={() => acknowledgeWarning(widthOutlierKey)} style={{ fontSize: '11px', color: '#4ade80', background: 'none', border: 'none', textDecoration: 'underline', cursor: 'pointer', padding: 0 }}>✓ Correct</button>
@@ -459,7 +460,7 @@ export default function BulkEditorScreen({
                         )}
                       </div>
                       <div>
-                        <label style={labelStyle}>Height{quoted.height !== null && <span style={{ color: '#888', fontWeight: 'normal' }}> (quoted {quoted.height}")</span>}</label>
+                        <label style={labelStyle}>Height{quoted.height !== null && <span style={{ color: '#888', fontWeight: 'normal' }}> (quoted {sizeForDisplay(String(quoted.height))}")</span>}</label>
                         <input
                           type="text"
                           value={row.height}
@@ -473,7 +474,7 @@ export default function BulkEditorScreen({
                           <div style={{ marginTop: '4px' }}>
                             <p style={{ fontSize: '11px', color: '#f59e0b' }}>
                               {quoted.height !== null
-                                ? `⚠️ Different from the other windows quoted at height ${quoted.height}" in "${row.locationBase}".`
+                                ? `⚠️ Different from the other windows quoted at height ${sizeForDisplay(String(quoted.height))}" in "${row.locationBase}".`
                                 : `⚠️ Different from others in "${row.locationBase}".`}
                             </p>
                             <button onClick={() => acknowledgeWarning(heightOutlierKey)} style={{ fontSize: '11px', color: '#4ade80', background: 'none', border: 'none', textDecoration: 'underline', cursor: 'pointer', padding: 0 }}>✓ Correct</button>
