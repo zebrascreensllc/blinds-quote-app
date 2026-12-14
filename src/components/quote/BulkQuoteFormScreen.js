@@ -184,7 +184,8 @@ export default function BulkQuoteFormScreen({ formData, setFormData, generateQuo
     let appliedLabel;
 
     if (bulkMode === 'fabric') {
-      const fabricValue = bulkFabricInput.trim();
+      // Supplier fabric numbers are upper case ("83003l" -> "83003L").
+      const fabricValue = bulkFabricInput.trim().toUpperCase();
       if (!fabricValue) { alert('Enter a fabric number first.'); return; }
       // ✅ NEW: hard block, not a warning - these are out of stock with no
       // more orders being accepted, unlike an unrecognized-fabric typo.

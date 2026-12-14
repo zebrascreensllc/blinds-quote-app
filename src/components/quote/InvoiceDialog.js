@@ -113,7 +113,13 @@ export default function InvoiceDialog({ quote, quotes, uid, grandMin, onClose, k
     }
   }, [quote, sheets, quotes]);
   const [columns, setColumns] = useState(() => loadSavedColumns(columnsKey));
-  const [advanceText, setAdvanceText] = useState(formatMoney(grandMin / 2));
+  // Half of the Grand Total the invoice itself prints (to the cent), so
+  // Advance + Remaining always split that exact number.
+  const [advanceText, setAdvanceText] = useState(() => {
+    let grand = grandMin;
+    try { grand = buildInvoiceModel(quote, {}).grandTotal; } catch (e) { /* fall back to the screen total */ }
+    return formatMoney(grand / 2);
+  });
   // Once the owner types an advance, it's theirs - changing the final price
   // no longer re-fills it with "half".
   const [advanceTouched, setAdvanceTouched] = useState(false);

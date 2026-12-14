@@ -465,7 +465,8 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
   // ---- Bulk fabric tool ----
   const applyBulkFabric = () => {
     if (!activeSheet) return;
-    const value = bulkFabricInput.trim();
+    // Supplier fabric numbers are upper case ("83003l" -> "83003L").
+    const value = bulkFabricInput.trim().toUpperCase();
     if (!value) { alert('Enter a fabric number first.'); return; }
     if (fabricSelectedRowIds.size === 0) { alert('Select at least one window first.'); return; }
 

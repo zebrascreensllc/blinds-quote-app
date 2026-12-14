@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { PRICING_DATA } from '../../data/pricingData';
 import { BUSINESS_NAME, SALES_TAX_RATE, DEFAULT_HUB, getPricingSnapshot } from '../../utils/constants';
-import { formatMoney, formatPrice, isRangeOverride, parseUnits, normalizeSizeText, sizeTextProblem } from '../../utils/formatters';
+import { formatMoney, formatPrice, isRangeOverride, parseUnits, normalizeSizeText, sizeTextProblem, sizeForDisplay } from '../../utils/formatters';
+import { quoteNameForVersion } from '../../utils/quoteName';
 import { hasChosenCassette, quoteCassetteLabel, cassetteUpgradePerSqm } from '../../utils/cassette';
 import { isFabricValid, calculateGroupQuote, estimateBlindTypes, estimateOptionTotals, optionGrandTotals, isOptionRoom, computeQuoteFinancials, getBlindTypeFromFabric, autoDetectBlindTypes, getHubTotal, findDiscontinuedFabrics, findClosestFabricMatch } from '../../utils/pricing';
 import { isSmallMotor, controlChoice, smallMotorClientCost, smallMotorSupplierCost } from '../../utils/smallMotor';
@@ -210,7 +211,8 @@ export default function QuoteDetailScreen({
       let appliedLabel;
       const newClearedPriceKeys = new Set(tableEditValues.clearedPriceKeys || []);
       if (bulkFabricMode === 'fabric') {
-        const fabricValue = bulkFabricInput.trim();
+        // Supplier fabric numbers are upper case ("83003l" -> "83003L").
+        const fabricValue = bulkFabricInput.trim().toUpperCase();
         if (!fabricValue) { alert('Enter a fabric number first.'); return; }
         // ✅ NEW: hard block, not a warning - out of stock, no more orders.
         const discontinued = findDiscontinuedFabrics(fabricValue);
@@ -642,7 +644,8 @@ export default function QuoteDetailScreen({
           const qty = parseInt(group.quantity) || 1;
           totalWindows += qty;
           const controlLabel = controlChoice(group) + (group.solar ? `+Solar${typeof group.solar === 'string' ? ` (${group.solar})` : ''}` : '');
-          const size = `${group.width}x${group.height}`;
+          // Written the usual way for the client ("69 1/2", not a sheet's "69 8/16").
+          const size = `${sizeForDisplay(group.width)}x${sizeForDisplay(group.height)}`;
           // Cassette when one was chosen, or when the standard one costs extra
           // (S3 PLUS on a tall window) - a plain S1 isn't worth a line.
           const cassetteNote = (hasChosenCassette(group) || cassetteUpgradePerSqm(group, storedPricing) > 0) ? `, Cassette: ${quoteCassetteLabel(group)}` : '';
@@ -1058,10 +1061,9 @@ export default function QuoteDetailScreen({
 
                 // ✅ FIX #1 (continued): Update quoteName string too - it has the OLD version baked in!
                 // e.g. "John-Dallas-Roller-quote-v1" -> "John-Dallas-Roller-quote-v2"
-                const oldQuoteName = selectedQuote.quoteName || '';
-                const newQuoteName = /-v\d+$/.test(oldQuoteName)
-                  ? oldQuoteName.replace(/-v\d+$/, `-${newVersionString}`)
-                  : `${oldQuoteName}-${newVersionString}`;
+                // The blind-type part follows the rooms being saved (e.g.
+                // "Roller+Zebra" -> "Zebra" after "Client chose Zebra").
+                const newQuoteName = quoteNameForVersion(selectedQuote, roomsToSave, newVersionString);
 
                 // ✅ FIX #3: Generate unique ID for new version
                 const uniqueId = `${selectedQuote.id}-${newVersionString}-${Date.now()}`;
