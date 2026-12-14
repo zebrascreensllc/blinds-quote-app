@@ -496,7 +496,7 @@ export function expandQuoteIntoRows(quote, options = {}) {
   (quote.rooms || []).forEach(room => {
     const totalWindows = (room.windowGroups || []).reduce((sum, g) => sum + sheetGroupQty(g), 0);
     const fabricParts = (room.fabricInput || '').split(',').map(f => f.trim()).filter(f => f);
-    const singleFabric = fabricParts.length === 1 ? fabricParts[0] : '';
+    const singleFabric = fabricParts.length === 1 ? fabricParts[0].toUpperCase() : '';
     const blindType = (room.blindTypes && room.blindTypes[0]) || 'Roller';
 
     let windowCounter = 0;
@@ -684,7 +684,8 @@ export function recomputeLocationIndices(rows) {
 export function findRoomsWithMixedFabric(rows) {
   const byRoom = {};
   rows.forEach(row => {
-    const fabric = (row.fabricNumber || '').trim();
+    // Case doesn't make a different fabric (83003A = 83003a).
+    const fabric = (row.fabricNumber || '').trim().toUpperCase();
     if (!fabric) return;
     const key = roomScopeKey(row);
     if (!byRoom[key]) byRoom[key] = new Set();
@@ -797,7 +798,9 @@ export function buildRowExportFields(row, idx, remoteLabels) {
     remote: remoteLabels[row.id] || (isMotor && row.noRemote ? 'No remote' : ''),
     cassette,
     mount: mountDisplay(row),
-    fabricNumber: row.fabricNumber,
+    // Upper case for the supplier, whatever case it was typed in (an older
+    // quote typed "83003l" sent "83003l").
+    fabricNumber: String(row.fabricNumber || '').trim().toUpperCase(),
     width: row.width,
     height: row.height,
     blindType: row.blindType || '',

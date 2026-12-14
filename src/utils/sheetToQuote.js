@@ -90,7 +90,7 @@ function mergeGroups(groups) {
 }
 
 function fabricFor(rows, fallbackFabric, fallbackTypes, detectBlindTypes) {
-  const fabrics = [...new Set(rows.map(r => str(r.fabricNumber)).filter(Boolean))];
+  const fabrics = [...new Set(rows.map(r => str(r.fabricNumber).toUpperCase()).filter(Boolean))];
   const norm = s => str(s).split(',').map(f => f.trim()).filter(Boolean).join(', ').toLowerCase();
   if (fabrics.length === 0 || fabrics.join(', ').toLowerCase() === norm(fallbackFabric)) {
     return { fabricInput: fallbackFabric || '', blindTypes: fallbackTypes };
