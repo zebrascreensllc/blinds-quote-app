@@ -2,6 +2,7 @@ import { PRICING_DATA } from '../data/pricingData';
 import { cassetteUpgradePerSqm } from './cassette';
 import { parseUnits } from './formatters';
 import { isSmallMotor, smallMotorClientCost, smallMotorSupplierCost } from './smallMotor';
+import { quoteMotorOnlyTotal, motorOnlySupplierTotal } from './motorOnly';
 
 // Width surcharge based on inches
 export const getWidthSurcharge = (width, pricing = null) => {
@@ -516,6 +517,10 @@ export const computeQuoteFinancials = (quote) => {
   // added to revenue/profit, never to appGeneratedCosts - fabricating a
   // supplier cost would be worse than omitting one.
   const hubTotal = getHubTotal(quote);
+  // Motor-only items (no blinds): charged qty x price; their supplier cost
+  // (assumed, see motorOnly.js) goes in with the other motor costs.
+  const motorOnlyTotal = quoteMotorOnlyTotal(quote);
+  motorSupplierCost += motorOnlySupplierTotal(quote.motorOnlyItems, storedPricing);
 
   const appGeneratedCosts = {
     fabric: fabricCost,
@@ -532,13 +537,14 @@ export const computeQuoteFinancials = (quote) => {
     // no tax) - uses the MIN side of any still-ranged pricing, matching how
     // the rest of the app treats an un-resolved range as its conservative
     // low end.
-    revenueSubtotal: totalMin + motorGrandTotal + solarGrandTotal + hubTotal,
-    revenueSubtotalMax: totalMax + motorGrandTotal + solarGrandTotal + hubTotal,
-    appEstimatedProfit: (totalMin + motorGrandTotal + solarGrandTotal + hubTotal) - appGeneratedCosts.total,
+    revenueSubtotal: totalMin + motorGrandTotal + solarGrandTotal + hubTotal + motorOnlyTotal,
+    revenueSubtotalMax: totalMax + motorGrandTotal + solarGrandTotal + hubTotal + motorOnlyTotal,
+    appEstimatedProfit: (totalMin + motorGrandTotal + solarGrandTotal + hubTotal + motorOnlyTotal) - appGeneratedCosts.total,
     motorCount,
     smallMotorCount,
     solarCount,
-    hubTotal
+    hubTotal,
+    motorOnlyTotal
   };
 };
 
@@ -641,10 +647,10 @@ export const estimateOptionTotals = (rooms, getOverride, storedPricing) => {
  * screen does: tax applies to windows + motor + solar + hub; other expenses go
  * on after tax.
  */
-export const optionGrandTotals = (options, { motorGrandTotal = 0, smallMotorGrandTotal = 0, solarGrandTotal = 0, hubTotal = 0, taxRate = 0, otherExpenses = 0 }) => {
+export const optionGrandTotals = (options, { motorGrandTotal = 0, smallMotorGrandTotal = 0, solarGrandTotal = 0, hubTotal = 0, motorOnlyTotal = 0, taxRate = 0, otherExpenses = 0 }) => {
   const out = {};
   options.types.forEach(t => {
-    const addOns = motorGrandTotal + smallMotorGrandTotal + solarGrandTotal + hubTotal;
+    const addOns = motorGrandTotal + smallMotorGrandTotal + solarGrandTotal + hubTotal + motorOnlyTotal;
     const subtotalMin = options.byType[t].windowMin + addOns;
     const subtotalMax = options.byType[t].windowMax + addOns;
     out[t] = {

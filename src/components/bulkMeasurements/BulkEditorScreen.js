@@ -26,8 +26,10 @@ import {
   mountChoicesFor,
   windowMountSideNote,
   roomScopeKey,
-  buildRowExportFields
+  buildRowExportFields,
+  isMotorOnlyRow
 } from '../../utils/measurementUtils';
+import { MOTOR_ONLY_KINDS, motorOnlySheetType, motorOnlyLabel } from '../../utils/motorOnly';
 
 const inputStyle = { width: '100%', padding: '8px', borderRadius: '6px', fontSize: '13px', background: '#1a1a1a', border: '1px solid #444', color: 'white', boxSizing: 'border-box' };
 const selectStyle = { ...inputStyle, cursor: 'pointer' };
@@ -163,6 +165,7 @@ export default function BulkEditorScreen({
   updateRow,
   updateRowLocation,
   addWindowRow,
+  addMotorOnlyRow,
   deleteWindowRow,
   moveWindowRow,
   remoteLabels,
@@ -269,6 +272,10 @@ export default function BulkEditorScreen({
   const rows = activeSheet.rows;
   const motorizedRows = rows.filter(r => !isManualMotor(r.motor));
   const manualRows = rows.filter(r => isManualMotor(r.motor));
+  // Motor-only rows (a motor sold with no blind) have no fabric, cassette,
+  // mount, solar or Manual/Motor choice - those tools list blinds only.
+  const blindRows = rows.filter(r => !isMotorOnlyRow(r));
+  const motorizedBlindRows = motorizedRows.filter(r => !isMotorOnlyRow(r));
   const roomsWithMixedFabric = new Set(findRoomsWithMixedFabric(rows));
 
   return (
@@ -340,13 +347,16 @@ export default function BulkEditorScreen({
             const isFirstRow = rowIndex === 0;
             const isLastRow = rowIndex === rows.length - 1;
 
-            const missing = [!row.width.trim() && 'width', !row.height.trim() && 'height'].filter(Boolean);
+            const motorOnly = isMotorOnlyRow(row);
+            const missing = motorOnly ? [] : [!row.width.trim() && 'width', !row.height.trim() && 'height'].filter(Boolean);
             const hasFormatError = !widthCheck.valid || !heightCheck.valid;
-            const summaryText = missing.length > 0
+            const summaryText = motorOnly
+              ? `${motorOnlyLabel(row.motorOnly)} - no blind`
+              : missing.length > 0
               ? `Missing: ${missing.join(', ')}`
               : `${hasFormatError ? '⚠️ Check: ' : ''}${row.width} x ${row.height}`;
-            const mountSideNote = windowMountSideNote(row);
-            const summaryColor = missing.length > 0 || hasFormatError ? '#ef4444' : '#4ade80';
+            const mountSideNote = motorOnly ? '' : windowMountSideNote(row);
+            const summaryColor = motorOnly ? '#93c5fd' : (missing.length > 0 || hasFormatError ? '#ef4444' : '#4ade80');
 
             return (
               <div key={row.id} style={{ background: '#242424', border: '1px solid #444', borderRadius: '8px', overflow: 'hidden' }}>
@@ -412,6 +422,19 @@ export default function BulkEditorScreen({
                         style={{ ...inputStyle, border: !row.locationBase.trim() ? '1px solid #ef4444' : inputStyle.border }}
                       />
                     </div>
+                    {motorOnly ? (
+                      <div style={{ marginBottom: '10px' }}>
+                        <label style={labelStyle}>Motor only (no blind) - no size or fabric needed</label>
+                        <select
+                          aria-label="Motor-only type"
+                          value={row.motorOnly}
+                          onChange={(e) => updateRow(row.id, { motorOnly: e.target.value, motor: motorOnlySheetType(e.target.value) })}
+                          style={selectStyle}
+                        >
+                          {MOTOR_ONLY_KINDS.map(k => <option key={k.kind} value={k.kind}>{k.label}</option>)}
+                        </select>
+                      </div>
+                    ) : (
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '10px' }}>
                       <div>
                         <label style={labelStyle}>Width{quoted.width !== null && <span style={{ color: '#888', fontWeight: 'normal' }}> (quoted {quoted.width}")</span>}</label>
@@ -458,7 +481,8 @@ export default function BulkEditorScreen({
                         )}
                       </div>
                     </div>
-                    <WindowMountSide row={row} updateRow={updateRow} />
+                    )}
+                    {!motorOnly && <WindowMountSide row={row} updateRow={updateRow} />}
                     <div style={{ marginBottom: '12px' }}>
                       <label style={labelStyle}>Comment</label>
                       <input
@@ -494,9 +518,16 @@ export default function BulkEditorScreen({
 
         <button
           onClick={addWindowRow}
-          style={{ width: '100%', padding: '12px', marginBottom: '24px', borderRadius: '6px', color: '#888', fontWeight: 'bold', fontSize: '14px', background: 'transparent', border: '2px dashed #555', cursor: 'pointer' }}
+          style={{ width: '100%', padding: '12px', marginBottom: '10px', borderRadius: '6px', color: '#888', fontWeight: 'bold', fontSize: '14px', background: 'transparent', border: '2px dashed #555', cursor: 'pointer' }}
         >
           + Add Window
+        </button>
+        {/* A motor sold with NO blind (e.g. motorizing the client's own blinds). */}
+        <button
+          onClick={addMotorOnlyRow}
+          style={{ width: '100%', padding: '12px', marginBottom: '24px', borderRadius: '6px', color: '#93c5fd', fontWeight: 'bold', fontSize: '14px', background: 'transparent', border: '2px dashed #3a6a9a', cursor: 'pointer' }}
+        >
+          + Add Motor Only (no blind)
         </button>
 
         {/* 2. Bulk Assign Fabric */}
@@ -510,7 +541,7 @@ export default function BulkEditorScreen({
             style={{ ...inputStyle, marginBottom: '10px' }}
           />
           <RowChecklist
-            rows={rows}
+            rows={blindRows}
             selectedIds={fabricSelectedRowIds}
             toggleInSet={toggleInSet}
             setSelectedIds={setFabricSelectedRowIds}
@@ -547,7 +578,7 @@ export default function BulkEditorScreen({
             <p style={{ fontSize: '11px', color: '#888', marginBottom: '10px', fontStyle: 'italic' }}>Setting to Manual also clears Solar and Remote Group on the selected windows.</p>
           )}
           <RowChecklist
-            rows={rows}
+            rows={blindRows}
             selectedIds={motorSelectedRowIds}
             toggleInSet={toggleInSet}
             setSelectedIds={setMotorSelectedRowIds}
@@ -569,11 +600,11 @@ export default function BulkEditorScreen({
             <option value="">No</option>
             {SOLAR_PANEL_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}
           </select>
-          {motorizedRows.length === 0 ? (
+          {motorizedBlindRows.length === 0 ? (
             <p style={{ color: '#888', fontSize: '12px' }}>No motorized windows yet - assign Motor above first.</p>
           ) : (
             <RowChecklist
-              rows={motorizedRows}
+              rows={motorizedBlindRows}
               selectedIds={solarSelectedRowIds}
               toggleInSet={toggleInSet}
               setSelectedIds={setSolarSelectedRowIds}
@@ -583,7 +614,7 @@ export default function BulkEditorScreen({
               )}
             />
           )}
-          <button onClick={applyBulkSolar} disabled={motorizedRows.length === 0} style={{ width: '100%', padding: '10px', borderRadius: '6px', background: '#a16207', color: '#fff', border: 'none', fontWeight: 'bold', fontSize: '13px', cursor: motorizedRows.length === 0 ? 'default' : 'pointer', opacity: motorizedRows.length === 0 ? 0.5 : 1 }}>
+          <button onClick={applyBulkSolar} disabled={motorizedBlindRows.length === 0} style={{ width: '100%', padding: '10px', borderRadius: '6px', background: '#a16207', color: '#fff', border: 'none', fontWeight: 'bold', fontSize: '13px', cursor: motorizedBlindRows.length === 0 ? 'default' : 'pointer', opacity: motorizedBlindRows.length === 0 ? 0.5 : 1 }}>
             Apply to {solarSelectedRowIds.size} Selected
           </button>
         </BulkToolPanel>
@@ -721,7 +752,7 @@ export default function BulkEditorScreen({
             />
           )}
           <RowChecklist
-            rows={rows}
+            rows={blindRows}
             selectedIds={cassetteSelectedRowIds}
             toggleInSet={toggleInSet}
             setSelectedIds={setCassetteSelectedRowIds}
@@ -768,7 +799,7 @@ export default function BulkEditorScreen({
             </>
           )}
           <RowChecklist
-            rows={rows}
+            rows={blindRows}
             selectedIds={mountSelectedRowIds}
             toggleInSet={toggleInSet}
             setSelectedIds={setMountSelectedRowIds}
@@ -853,7 +884,7 @@ export default function BulkEditorScreen({
                     <td style={cellStyle}>{f.cassette}</td>
                     <td style={{ ...cellStyle, background: f.hasNonDefaultMount ? 'rgba(250,204,21,0.15)' : 'transparent' }}>{f.mount}</td>
                     <td style={cellStyle}>
-                      {f.fabricNumber || '—'}
+                      {f.fabricNumber || (f.isMotorOnly ? 'Motor only' : '—')}
                       {mixedFabricWarning && <div style={{ color: '#f59e0b', fontSize: '10px' }}>⚠️ room has mixed fabric</div>}
                     </td>
                     <td style={{ ...cellStyle, color: widthIsOutlier ? '#f87171' : 'inherit', fontWeight: widthIsOutlier ? 'bold' : 'normal', background: widthIsOutlier ? 'rgba(239,68,68,0.15)' : 'transparent' }}>{f.width || '—'}</td>

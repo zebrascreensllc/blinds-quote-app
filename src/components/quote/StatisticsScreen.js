@@ -5,6 +5,7 @@ import { calculateGroupQuote, getBlindTypeFromFabric, getHubTotal, estimateBlind
 import { isRangeOverride } from '../../utils/formatters';
 import { subscribeToAnalysisEntries } from '../../services/analysisSync';
 import { isSmallMotor, smallMotorClientCost } from '../../utils/smallMotor';
+import { quoteMotorOnlyTotal, motorOnlySupplierTotal } from '../../utils/motorOnly';
 
 // Pure, only used by this screen - relocated as-is from App.js.
 const getLatestQuoteVersions = (quotesToProcess) => {
@@ -134,6 +135,8 @@ export default function StatisticsScreen({ quotes, setCurrentView, uid }) {
     // Hub has no known supplier cost (see getHubTotal), so its full charge
     // is added straight to profit, once per quote - not per window.
     quoteProfit += getHubTotal(quote);
+    // Motor-only items: price minus the (assumed) supplier cost per motor.
+    quoteProfit += quoteMotorOnlyTotal(quote) - motorOnlySupplierTotal(quote.motorOnlyItems, quote.pricing || null);
 
     stats.monthlyStats[monthKey].profit += quoteProfit;
     stats.totalProfit += quoteProfit;

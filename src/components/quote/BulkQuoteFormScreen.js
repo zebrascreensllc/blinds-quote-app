@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { CONTROL_CHOICES, SMALL_MOTOR_LABEL, DEFAULT_SMALL_MOTOR_COST_CLIENT, controlChoice, controlPatch } from '../../utils/smallMotor';
 import { ArrowLeft, Trash2 } from 'lucide-react';
 import { isBlankGroup } from '../../utils/quoteGroups';
+import MotorOnlyItemsEditor from './MotorOnlyItemsEditor';
+import { motorOnlyCount, motorOnlyLabel, motorOnlyQty, motorOnlyPrice } from '../../utils/motorOnly';
 // The exact cassette names the supplier sheet uses, so a cassette picked here
 // lands on the sheet unchanged (one list, so the two can't drift apart).
 import { CASSETTE_OPTIONS, quoteCassetteLabel } from '../../utils/cassette';
@@ -597,6 +599,14 @@ export default function BulkQuoteFormScreen({ formData, setFormData, generateQuo
           </button>
         </BulkToolPanel>
 
+        {/* Motors sold with NO blind (owner's request, 2026-12-10) - a quote
+            can be only this, with no windows at all. */}
+        <p style={{ color: '#fff', fontWeight: 'bold', fontSize: '14px', marginBottom: '8px' }}>Motors only</p>
+        <MotorOnlyItemsEditor
+          items={formData.motorOnlyItems || []}
+          onChange={(items) => setFormData({ ...formData, motorOnlyItems: items })}
+        />
+
         {/* ✅ NEW: Hub - a smart-home hub covers many motorized windows (not
             per-window like Motor/Solar), so this only shows once there's at
             least one motorized window, and is a single quote-level charge
@@ -604,9 +614,10 @@ export default function BulkQuoteFormScreen({ formData, setFormData, generateQuo
             1 per 20 motors when first turned on (large jobs need a 2nd hub),
             editable afterward. A price of $0 means complimentary - shown
             everywhere downstream as "Complimentary" rather than "$0". */}
-        {motorGroupItems.length > 0 && (() => {
+        {(motorGroupItems.length > 0 || motorOnlyCount(formData.motorOnlyItems) > 0) && (() => {
           const hub = formData.hub || { included: false, quantity: 1, price: 65 };
-          const motorWindowCount = motorGroupItems.reduce((sum, i) => sum + (parseInt(i.group.quantity) || 0), 0);
+          // Motors sold on their own need the hub just the same.
+          const motorWindowCount = motorGroupItems.reduce((sum, i) => sum + (parseInt(i.group.quantity) || 0), 0) + motorOnlyCount(formData.motorOnlyItems);
           const suggestedQty = Math.max(1, Math.ceil(motorWindowCount / 20));
           return (
             <>
@@ -719,7 +730,18 @@ export default function BulkQuoteFormScreen({ formData, setFormData, generateQuo
                   <td style={cellStyle}>{quoteCassetteLabel(item.group)}</td>
                 </tr>
               ))}
-              {allGroupItems.length === 0 && (
+              {(formData.motorOnlyItems || []).map(it => (
+                <tr key={it.id}>
+                  <td style={{ ...cellStyle, color: '#93c5fd', fontWeight: 'bold' }}>{(it.location || '').trim() || 'Motor only'}</td>
+                  <td style={cellStyle}>{motorOnlyQty(it)}</td>
+                  <td style={cellStyle}>—</td>
+                  <td style={cellStyle}>No blind</td>
+                  <td style={cellStyle}>{motorOnlyLabel(it.kind)} @ ${motorOnlyPrice(it).toFixed(2)}</td>
+                  <td style={cellStyle}>—</td>
+                  <td style={cellStyle}>—</td>
+                </tr>
+              ))}
+              {allGroupItems.length === 0 && !(formData.motorOnlyItems || []).length && (
                 <tr><td style={cellStyle} colSpan={7}>No window groups yet - add a room above.</td></tr>
               )}
             </tbody>
@@ -734,7 +756,7 @@ export default function BulkQuoteFormScreen({ formData, setFormData, generateQuo
             repeatedly (a real incident: 22 duplicate versions from one
             intended save). Now a click is visibly acknowledged immediately
             and further clicks are ignored until this one finishes. */}
-        {blankGroupCount > 0 && blankGroupCount < allGroupItems.length && (
+        {blankGroupCount > 0 && (blankGroupCount < allGroupItems.length || (formData.motorOnlyItems || []).length > 0) && (
           <p style={{ fontSize: '12px', color: '#fbbf24', margin: '0 0 8px' }}>
             {blankGroupCount} window group{blankGroupCount > 1 ? 's have' : ' has'} no width or height and will be left out of the quote (a room with nothing in it is left out too).
           </p>

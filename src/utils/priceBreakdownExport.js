@@ -96,7 +96,7 @@ export async function generatePriceBreakdownExcel(quote) {
   if (options) {
     const grand = optionGrandTotals(options, {
       motorGrandTotal: totals.motorGrandTotal, smallMotorGrandTotal: totals.smallMotorGrandTotal, solarGrandTotal: totals.solarGrandTotal,
-      hubTotal: totals.hubTotal, taxRate: totals.taxRate, otherExpenses: totals.otherExpensesAmount
+      hubTotal: totals.hubTotal, motorOnlyTotal: totals.motorOnlyTotal, taxRate: totals.taxRate, otherExpenses: totals.otherExpensesAmount
     });
     ws.addRow([]);
     summaryRow('Grand Total depends on the blind type chosen', '', true);

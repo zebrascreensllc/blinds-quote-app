@@ -20,6 +20,8 @@ import {
   EXTENDED_BRACKETS_MOUNT,
   parseBracketCount,
   createBlankMeasurementRow,
+  createMotorOnlyRow,
+  isMotorOnlyRow,
   recomputeLocationIndices,
   collectSheetExportProblems
 } from '../utils/measurementUtils';
@@ -349,6 +351,22 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
     setExpandedRowId(newRow.id);
   };
 
+  // A motor sold with no blind (motor-only order). Same shape as a window row,
+  // so remotes and exports treat it like any motor; no size/fabric needed.
+  const addMotorOnlyRow = () => {
+    if (!activeSheet) return;
+    const lastRow = activeSheet.rows[activeSheet.rows.length - 1];
+    const newRow = createMotorOnlyRow({
+      clientName: activeSheet.clientNames?.[0] || lastRow?.clientName || ''
+    });
+    updateActiveSheet(sheet => ({
+      ...sheet,
+      rows: recomputeLocationIndices([...sheet.rows, newRow]),
+      updatedDate: new Date().toISOString()
+    }));
+    setExpandedRowId(newRow.id);
+  };
+
   // ---- Renaming a window's Location - unlike updateRow's generic patch,
   // this also recomputes locationIndex/totalInLocation across the WHOLE
   // sheet, since renaming one row changes the numbering of every sibling
@@ -484,7 +502,7 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
     // confirm-anyway path above) leaves the row's existing Blind Type alone
     // rather than guessing.
     const detectedType = getBlindTypeFromFabric(value, PRICING_DATA);
-    const newRows = activeSheet.rows.map(r => (fabricSelectedRowIds.has(r.id) ? { ...r, fabricNumber: value, blindType: detectedType || r.blindType } : r));
+    const newRows = activeSheet.rows.map(r => (fabricSelectedRowIds.has(r.id) && !isMotorOnlyRow(r) ? { ...r, fabricNumber: value, blindType: detectedType || r.blindType } : r));
     updateActiveSheet(sheet => ({ ...sheet, rows: newRows, updatedDate: new Date().toISOString() }));
     const count = fabricSelectedRowIds.size;
     setFabricSelectedRowIds(new Set());
@@ -513,7 +531,7 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
     if (isCustomMotor(bulkMotorValue) && !bulkMotorCustomText.trim()) { alert(bulkMotorValue === 'Custom' ? 'Type the custom motor type first.' : 'Type the manual detail first (e.g. chain 6ft).'); return; }
 
     const newRows = activeSheet.rows.map(r => {
-      if (!motorSelectedRowIds.has(r.id)) return r;
+      if (!motorSelectedRowIds.has(r.id) || isMotorOnlyRow(r)) return r;
       const patch = { motor: bulkMotorValue };
       if (isManualMotor(bulkMotorValue)) {
         patch.solar = false;
@@ -548,7 +566,7 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
     if (!activeSheet) return;
     if (solarSelectedRowIds.size === 0) { alert('Select at least one motorized window first.'); return; }
 
-    const newRows = activeSheet.rows.map(r => (solarSelectedRowIds.has(r.id) ? { ...r, solar: bulkSolarValue } : r));
+    const newRows = activeSheet.rows.map(r => (solarSelectedRowIds.has(r.id) && !isMotorOnlyRow(r) ? { ...r, solar: bulkSolarValue } : r));
     updateActiveSheet(sheet => ({ ...sheet, rows: newRows, updatedDate: new Date().toISOString() }));
     const count = solarSelectedRowIds.size;
     setSolarSelectedRowIds(new Set());
@@ -660,7 +678,7 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
     if (bulkCassetteValue === 'Custom' && !bulkCassetteCustomText.trim()) { alert('Describe the custom cassette first.'); return; }
 
     const newRows = activeSheet.rows.map(r => {
-      if (!cassetteSelectedRowIds.has(r.id)) return r;
+      if (!cassetteSelectedRowIds.has(r.id) || isMotorOnlyRow(r)) return r;
       return {
         ...r,
         cassette: bulkCassetteValue,
@@ -685,7 +703,7 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
 
     const effectiveMount = bulkMountValue === 'Custom' ? bulkMountCustomText.trim() : bulkMountValue;
     // Any other mount clears the bracket count so a stale number can't follow the window.
-    const newRows = activeSheet.rows.map(r => (mountSelectedRowIds.has(r.id) ? { ...r, mount: effectiveMount, extendedBrackets: brackets } : r));
+    const newRows = activeSheet.rows.map(r => (mountSelectedRowIds.has(r.id) && !isMotorOnlyRow(r) ? { ...r, mount: effectiveMount, extendedBrackets: brackets } : r));
     updateActiveSheet(sheet => ({ ...sheet, rows: newRows, updatedDate: new Date().toISOString() }));
     const count = mountSelectedRowIds.size;
     setMountSelectedRowIds(new Set());
@@ -882,6 +900,7 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
       updateRow={updateRow}
       updateRowLocation={updateRowLocation}
       addWindowRow={addWindowRow}
+      addMotorOnlyRow={addMotorOnlyRow}
       deleteWindowRow={deleteWindowRow}
       moveWindowRow={moveWindowRow}
       remoteLabels={remoteLabels}
