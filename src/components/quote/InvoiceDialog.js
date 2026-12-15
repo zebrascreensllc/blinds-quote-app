@@ -4,6 +4,7 @@ import { INVOICE_COLUMNS, DEFAULT_INVOICE_COLUMN_KEYS, normalizeInvoiceColumns, 
 import { generateInvoicePdf } from '../../utils/invoicePdf';
 import { invoiceMotorLabels } from '../../utils/invoiceMotorTypes';
 import { subscribeToBulkSheets } from '../../services/bulkMeasurementSync';
+import { PAYMENT_METHODS, paidDateText, todayIso } from '../../utils/paidInvoice';
 
 // "Create Invoice" options, shown as one sheet instead of a chain of
 // pop-up prompts: which columns go in the item table, the advance payment,
@@ -129,6 +130,11 @@ export default function InvoiceDialog({ quote, quotes, uid, grandMin, onClose, k
   const [priceMode, setPriceMode] = useState('keep');
   const [finalText, setFinalText] = useState('');
   const [busy, setBusy] = useState(null); // 'pdf' | 'docx' while creating
+  // "Paid in full" final invoice (2026-12-15): same prices, but the file
+  // says PAID IN FULL and ends with Balance Due $0.00.
+  const [paidMode, setPaidMode] = useState(false);
+  const [paidDate, setPaidDate] = useState(() => todayIso());
+  const [paidMethod, setPaidMethod] = useState('');
 
   const toggleColumn = (key) => {
     setColumns(prev => (prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]));
@@ -203,6 +209,7 @@ export default function InvoiceDialog({ quote, quotes, uid, grandMin, onClose, k
   else if (!changingPrice && discountAmount === null) problem = 'Discount must be a number, e.g. 0 or 150.';
   else if (discountTooBig) problem = discountTooBigText;
   else if (advanceAmount > (changingPrice ? finalPrice : calculatedGrandTotal) + 0.005) problem = 'Advance Payment is more than the Grand Total.';
+  else if (paidMode && !paidDateText(paidDate)) problem = 'Pick the date the client paid.';
 
   const [downloaded, setDownloaded] = useState({});
   // A created file waiting for a tap on "Send", used when the phone won't
@@ -232,14 +239,15 @@ export default function InvoiceDialog({ quote, quotes, uid, grandMin, onClose, k
     setBusy(format);
     saveColumns(ordered, columnsKey);
     const motorLabels = motorInfo ? motorInfo.labels : null;
+    const paid = !isQuoteDoc && paidMode ? { date: paidDate, method: paidMethod } : null;
     const options = isQuoteDoc
       ? { docType: 'quote', discountAmount, columns: ordered, motorLabels }
       : changingPrice
-      ? { advanceAmount, discountAmount: 0, finalPrice, columns: ordered, motorLabels }
-      : { advanceAmount, discountAmount, columns: ordered, motorLabels };
+      ? { advanceAmount, discountAmount: 0, finalPrice, columns: ordered, motorLabels, paid }
+      : { advanceAmount, discountAmount, columns: ordered, motorLabels, paid };
     try {
       const blob = format === 'pdf' ? await generateInvoicePdf(quote, options) : await generateInvoiceDocx(quote, options);
-      const fileName = invoiceFileName(quote, format, kind);
+      const fileName = invoiceFileName(quote, format, paid ? 'paid' : kind);
       const file = invoiceFile(blob, fileName, format);
       if (canShareFile(file)) {
         // Phone: open the share sheet with just the file (no link).
@@ -377,9 +385,58 @@ export default function InvoiceDialog({ quote, quotes, uid, grandMin, onClose, k
           </>
         )}
 
-        <label style={labelStyle} htmlFor="invoice-advance">Advance Payment ($)</label>
+        <span style={labelStyle}>Payment</span>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '12px' }}>
+          {[
+            { paid: false, label: 'Balance still due' },
+            { paid: true, label: '✅ Paid in full' }
+          ].map(opt => {
+            const on = paidMode === opt.paid;
+            const color = opt.paid ? '#15803d' : '#0e7490';
+            return (
+              <button
+                key={opt.label}
+                type="button"
+                onClick={() => setPaidMode(opt.paid)}
+                aria-pressed={on}
+                style={{ padding: '12px 10px', borderRadius: '8px', border: `1px solid ${on ? color : '#444'}`, background: on ? `${color}33` : '#1f1f1f', color: '#fff', fontSize: '14px', fontWeight: on ? 'bold' : 'normal', minHeight: '44px', cursor: 'pointer' }}
+              >
+                {on ? '● ' : '○ '}{opt.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {paidMode && (
+          <>
+            <label style={labelStyle} htmlFor="invoice-paid-date">Date paid</label>
+            <input id="invoice-paid-date" type="date" value={paidDate} onChange={(e) => setPaidDate(e.target.value)} style={{ ...inputStyle, marginBottom: '12px', minHeight: '44px' }} />
+            <span style={labelStyle}>Paid by (optional)</span>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '6px', marginBottom: '4px' }}>
+              {PAYMENT_METHODS.map(m => {
+                const on = paidMethod === m;
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setPaidMethod(on ? '' : m)}
+                    aria-pressed={on}
+                    style={{ padding: '10px 4px', borderRadius: '8px', border: `1px solid ${on ? '#15803d' : '#444'}`, background: on ? '#15803d33' : '#1f1f1f', color: '#fff', fontSize: '14px', fontWeight: on ? 'bold' : 'normal', minHeight: '44px', cursor: 'pointer' }}
+                  >
+                    {m}
+                  </button>
+                );
+              })}
+            </div>
+            <div style={{ fontSize: '12px', color: '#888', marginBottom: '14px' }}>{paidMethod ? `The invoice will say "Paid by: ${paidMethod}". Tap it again to leave it off.` : 'Leave none picked to keep the payment method off the invoice.'}</div>
+          </>
+        )}
+
+        <label style={labelStyle} htmlFor="invoice-advance">{paidMode ? 'Advance paid earlier ($)' : 'Advance Payment ($)'}</label>
         <input id="invoice-advance" type="text" inputMode="decimal" value={advanceText} onChange={(e) => { setAdvanceTouched(true); setAdvanceText(e.target.value); }} style={{ ...inputStyle, marginBottom: '4px' }} />
-        <div style={{ fontSize: '12px', color: '#888', marginBottom: '16px' }}>Starts at half of the Grand Total - change it if different.</div>
+        <div style={{ fontSize: '12px', color: '#888', marginBottom: '16px' }}>{paidMode
+          ? 'Shown as "Advance Payment (received)" and "Final Payment (received)". Enter 0 if the client paid everything at once. Balance Due prints as $0.'
+          : 'Starts at half of the Grand Total - change it if different.'}</div>
         </>)}
 
         {problem && <div style={{ color: '#f87171', fontSize: '13px', marginBottom: '12px' }}>{problem}</div>}

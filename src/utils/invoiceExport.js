@@ -11,6 +11,7 @@ import { INVOICE_BUSINESS, TERMS_AND_CONDITIONS, WARRANTY_SUMMARY, WARRANTY_SECT
 import zebraLogoUrl from '../assets/zebra-logo.png';
 import { isSmallMotor, SMALL_MOTOR_INVOICE_LABEL, smallMotorClientCost } from './smallMotor';
 import { quoteMotorOnlyItems, motorOnlyClientLabel, MOTOR_ONLY_BLIND_TYPE } from './motorOnly';
+import { normalizePaidInfo, paymentSummaryLines, paidHeaderLines, PAID_THANK_YOU, PAID_GREEN } from './paidInvoice';
 
 const isRangeOverride = (v) => v !== null && typeof v === 'object' && typeof v.min === 'number' && typeof v.max === 'number';
 
@@ -369,8 +370,11 @@ function invoiceCellText(key, it, idx, isQuote = false) {
  * "Discount" (or "Price adjustment" if the agreed price is higher) line
  * makes it add up exactly to finalPrice.
  */
-export function buildInvoiceModel(quote, { advanceAmount = 0, discountAmount = 0, columns, finalPrice = null, motorLabels = null, docType = 'invoice' } = {}) {
+export function buildInvoiceModel(quote, { advanceAmount = 0, discountAmount = 0, columns, finalPrice = null, motorLabels = null, docType = 'invoice', paid = null } = {}) {
   if (docType === 'quote') return buildQuoteDocModel(quote, { discountAmount, columns, motorLabels });
+  // paid = { date: 'YYYY-MM-DD', method } for a "Paid in full" final
+  // invoice (utils/paidInvoice.js). Only the payment lines change.
+  const paidInfo = normalizePaidInfo(paid);
   const useFinalPrice = typeof finalPrice === 'number' && Number.isFinite(finalPrice) && finalPrice >= 0;
   if (useFinalPrice) discountAmount = 0;
   const { items } = buildInvoiceLineItems(quote, { motorLabels });
@@ -399,9 +403,8 @@ export function buildInvoiceModel(quote, { advanceAmount = 0, discountAmount = 0
   if (!showsUnitPrice) {
     const shortGrand = useFinalPrice ? finalPrice : grandTotal;
     summary.push({ label: 'Grand Total', value: `$${formatMoney(shortGrand)}`, bold: true });
-    summary.push({ label: 'Advance Payment', value: `$${formatMoney(advanceAmount)}`, bold: true, color: '0e7490' });
-    summary.push({ label: 'Remaining Balance', value: `$${formatMoney(shortGrand - advanceAmount)}`, bold: true, color: '0e7490' });
-    return finishModel(quote, cols, rows, highlights, summary, grandTotal, shortGrand, shortGrand - advanceAmount);
+    summary.push(...paymentSummaryLines(shortGrand, advanceAmount, paidInfo));
+    return withPaid(finishModel(quote, cols, rows, highlights, summary, grandTotal, shortGrand, paidInfo ? 0 : shortGrand - advanceAmount), paidInfo);
   }
   if (motorCount > 0) summary.push({ label: `Motor windows ${motorCount}*$${formatMoney(effectiveMotorCost)}`, value: `$${formatMoney(motorGrandTotal)}` });
   if (smallMotorCount > 0) summary.push({ label: `${SMALL_MOTOR_INVOICE_LABEL} windows ${smallMotorCount}*$${formatMoney(effectiveSmallMotorCost)}`, value: `$${formatMoney(smallMotorGrandTotal)}` });
@@ -423,12 +426,19 @@ export function buildInvoiceModel(quote, { advanceAmount = 0, discountAmount = 0
     if (diff < 0) summary.push({ label: 'Discount', value: `-$${formatMoney(-diff)}`, color: 'CC0000' });
     else if (diff > 0) summary.push({ label: 'Price adjustment', value: `$${formatMoney(diff)}` });
   }
-  const finalRemaining = finalGrand - advanceAmount;
+  const finalRemaining = paidInfo ? 0 : finalGrand - advanceAmount;
   summary.push({ label: 'Grand Total', value: `$${formatMoney(finalGrand)}`, bold: true });
-  summary.push({ label: 'Advance Payment', value: `$${formatMoney(advanceAmount)}`, bold: true, color: '0e7490' });
-  summary.push({ label: 'Remaining Balance', value: `$${formatMoney(finalRemaining)}`, bold: true, color: '0e7490' });
+  summary.push(...paymentSummaryLines(finalGrand, advanceAmount, paidInfo));
 
-  return finishModel(quote, cols, rows, highlights, summary, grandTotal, finalGrand, finalRemaining);
+  return withPaid(finishModel(quote, cols, rows, highlights, summary, grandTotal, finalGrand, finalRemaining), paidInfo);
+}
+
+// A paid invoice: the stamp + "Paid on / Paid by" lines in the header and a
+// thank-you note under the totals. An unpaid invoice gets paid: null and
+// prints exactly as before.
+function withPaid(model, paidInfo) {
+  if (!paidInfo) return { ...model, paid: null, paidHeaderLines: [] };
+  return { ...model, paid: paidInfo, paidHeaderLines: paidHeaderLines(paidInfo), notes: [...model.notes, PAID_THANK_YOU] };
 }
 
 /**
@@ -526,7 +536,8 @@ function finishModel(quote, cols, rows, highlights, summary, calculatedGrandTota
 export function invoiceFileName(quote, ext, docType = 'invoice') {
   const raw = String((quote && (quote.clientName || quote.quoteName)) || '');
   const name = raw.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+/, '') || 'Client';
-  return `${name}-${docType === 'quote' ? 'quote' : 'invoice'}-zebrascreensllc.${ext}`;
+  const kind = docType === 'quote' ? 'quote' : docType === 'paid' ? 'paid-invoice' : 'invoice';
+  return `${name}-${kind}-zebrascreensllc.${ext}`;
 }
 
 // Fetched once and reused: the invoice dialog preloads it so that, by the
@@ -582,7 +593,16 @@ export function buildInvoiceDocument(quote, options = {}, logoBytes) {
             borders: NO_BORDERS,
             children: [
               new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: `${model.numberLabel}: ${model.invoiceNumber}`, bold: true, size: 20 })] }),
-              new Paragraph({ alignment: AlignmentType.RIGHT, spacing: { before: 60 }, children: [new TextRun({ text: `Date: ${model.dateText}`, bold: true, size: 20 })] })
+              new Paragraph({ alignment: AlignmentType.RIGHT, spacing: { before: 60 }, children: [new TextRun({ text: `Date: ${model.dateText}`, bold: true, size: 20 })] }),
+              ...(model.paid ? [
+                ...model.paidHeaderLines.map(line => new Paragraph({ alignment: AlignmentType.RIGHT, spacing: { before: 60 }, children: [new TextRun({ text: line, bold: true, size: 20, color: PAID_GREEN })] })),
+                new Paragraph({
+                  alignment: AlignmentType.RIGHT,
+                  spacing: { before: 160 },
+                  border: ['top', 'bottom', 'left', 'right'].reduce((b, side) => ({ ...b, [side]: { style: BorderStyle.SINGLE, size: 18, color: PAID_GREEN, space: 4 } }), {}),
+                  children: [new TextRun({ text: 'PAID IN FULL', bold: true, size: 36, color: PAID_GREEN })]
+                })
+              ] : [])
             ]
           })
         ]
