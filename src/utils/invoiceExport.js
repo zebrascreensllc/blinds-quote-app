@@ -372,7 +372,7 @@ function invoiceCellText(key, it, idx, isQuote = false) {
  */
 export function buildInvoiceModel(quote, { advanceAmount = 0, discountAmount = 0, columns, finalPrice = null, motorLabels = null, docType = 'invoice', paid = null } = {}) {
   if (docType === 'quote') return buildQuoteDocModel(quote, { discountAmount, columns, motorLabels });
-  // paid = { date: 'YYYY-MM-DD', method } for a "Paid in full" final
+  // paid = { date: 'YYYY-MM-DD' } for a "Paid in full" final
   // invoice (utils/paidInvoice.js). Only the payment lines change.
   const paidInfo = normalizePaidInfo(paid);
   const useFinalPrice = typeof finalPrice === 'number' && Number.isFinite(finalPrice) && finalPrice >= 0;

@@ -55,7 +55,7 @@ export function buildInvoicePdf(quote, options = {}, logoBytes) {
   doc.setTextColor(0, 0, 0);
   doc.text(`${model.numberLabel}: ${model.invoiceNumber}`, pageWidth - PAGE_MARGIN, y + 10, { align: 'right' });
   doc.text(`Date: ${model.dateText}`, pageWidth - PAGE_MARGIN, y + 26, { align: 'right' });
-  // Paid in full (utils/paidInvoice.js): "Paid on / Paid by" lines and a
+  // Paid in full (utils/paidInvoice.js): a "Paid on" line and a
   // green PAID IN FULL stamp on the right, above Bill To.
   if (model.paid) {
     const green = hexToRgb(PAID_GREEN);

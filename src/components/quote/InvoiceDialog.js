@@ -4,7 +4,7 @@ import { INVOICE_COLUMNS, DEFAULT_INVOICE_COLUMN_KEYS, normalizeInvoiceColumns, 
 import { generateInvoicePdf } from '../../utils/invoicePdf';
 import { invoiceMotorLabels } from '../../utils/invoiceMotorTypes';
 import { subscribeToBulkSheets } from '../../services/bulkMeasurementSync';
-import { PAYMENT_METHODS, paidDateText, todayIso } from '../../utils/paidInvoice';
+import { paidDateText, todayIso } from '../../utils/paidInvoice';
 
 // "Create Invoice" options, shown as one sheet instead of a chain of
 // pop-up prompts: which columns go in the item table, the advance payment,
@@ -134,7 +134,6 @@ export default function InvoiceDialog({ quote, quotes, uid, grandMin, onClose, k
   // says PAID IN FULL and ends with Balance Due $0.00.
   const [paidMode, setPaidMode] = useState(false);
   const [paidDate, setPaidDate] = useState(() => todayIso());
-  const [paidMethod, setPaidMethod] = useState('');
 
   const toggleColumn = (key) => {
     setColumns(prev => (prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]));
@@ -239,7 +238,7 @@ export default function InvoiceDialog({ quote, quotes, uid, grandMin, onClose, k
     setBusy(format);
     saveColumns(ordered, columnsKey);
     const motorLabels = motorInfo ? motorInfo.labels : null;
-    const paid = !isQuoteDoc && paidMode ? { date: paidDate, method: paidMethod } : null;
+    const paid = !isQuoteDoc && paidMode ? { date: paidDate } : null;
     const options = isQuoteDoc
       ? { docType: 'quote', discountAmount, columns: ordered, motorLabels }
       : changingPrice
@@ -410,25 +409,7 @@ export default function InvoiceDialog({ quote, quotes, uid, grandMin, onClose, k
         {paidMode && (
           <>
             <label style={labelStyle} htmlFor="invoice-paid-date">Date paid</label>
-            <input id="invoice-paid-date" type="date" value={paidDate} onChange={(e) => setPaidDate(e.target.value)} style={{ ...inputStyle, marginBottom: '12px', minHeight: '44px' }} />
-            <span style={labelStyle}>Paid by (optional)</span>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px', marginBottom: '4px' }}>
-              {PAYMENT_METHODS.map(m => {
-                const on = paidMethod === m;
-                return (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => setPaidMethod(on ? '' : m)}
-                    aria-pressed={on}
-                    style={{ padding: '10px 4px', borderRadius: '8px', border: `1px solid ${on ? '#15803d' : '#444'}`, background: on ? '#15803d33' : '#1f1f1f', color: '#fff', fontSize: '14px', fontWeight: on ? 'bold' : 'normal', minHeight: '44px', cursor: 'pointer' }}
-                  >
-                    {m}
-                  </button>
-                );
-              })}
-            </div>
-            <div style={{ fontSize: '12px', color: '#888', marginBottom: '14px' }}>{paidMethod ? `The invoice will say "Paid by: ${paidMethod}". Tap it again to leave it off.` : 'Leave none picked to keep the payment method off the invoice.'}</div>
+            <input id="invoice-paid-date" type="date" value={paidDate} onChange={(e) => setPaidDate(e.target.value)} style={{ ...inputStyle, marginBottom: '16px', minHeight: '44px' }} />
           </>
         )}
 

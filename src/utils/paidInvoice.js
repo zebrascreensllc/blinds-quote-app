@@ -1,14 +1,12 @@
 // "Paid in full" final invoice (owner's request, 2026-12-15): the same
 // invoice, but it tells the client the job is paid - a PAID IN FULL stamp,
-// the date it was paid and how (optional), and totals that end in
+// the date it was paid, and totals that end in
 // "Balance Due $0" instead of Advance Payment / Remaining Balance.
 // Prices are NOT touched: only the payment lines at the bottom change.
 // Everything here is plain data so both the PDF and the Word file print
 // exactly the same thing (they both read buildInvoiceModel).
 
 import { formatMoney } from './formatters';
-
-export const PAYMENT_METHODS = ['Cash', 'Check', 'Card'];
 
 export const PAID_GREEN = '15803D';
 
@@ -33,14 +31,13 @@ export function todayIso(now = new Date()) {
 
 /**
  * Cleans the `paid` option passed to buildInvoiceModel. Anything falsy = a
- * normal invoice (null). An unknown method is dropped rather than printed.
- * Returns { dateText, method } - either may be ''.
+ * normal invoice (null). Returns { dateText } ('' if no valid date).
+ * No payment method is printed (owner's choice, 2026-12-15).
  */
 export function normalizePaidInfo(paid) {
   if (!paid) return null;
   const info = typeof paid === 'object' ? paid : {};
-  const method = PAYMENT_METHODS.includes(info.method) ? info.method : '';
-  return { dateText: paidDateText(info.date), method };
+  return { dateText: paidDateText(info.date) };
 }
 
 /**
@@ -71,13 +68,10 @@ export function paymentSummaryLines(grand, advanceAmount, paidInfo) {
   return lines;
 }
 
-/** Header lines under "Date:" on a paid invoice, e.g. ["Paid on: December 15, 2026", "Paid by: Cash"]. */
+/** Header line under "Date:" on a paid invoice, e.g. ["Paid on: December 15, 2026"]. */
 export function paidHeaderLines(paidInfo) {
-  if (!paidInfo) return [];
-  const lines = [];
-  if (paidInfo.dateText) lines.push(`Paid on: ${paidInfo.dateText}`);
-  if (paidInfo.method) lines.push(`Paid by: ${paidInfo.method}`);
-  return lines;
+  if (!paidInfo || !paidInfo.dateText) return [];
+  return [`Paid on: ${paidInfo.dateText}`];
 }
 
 export const PAID_THANK_YOU = 'This invoice has been paid in full. Thank you for your business!';
