@@ -59,7 +59,9 @@ test('paid date text: real dates only, no day slip', () => {
 test('paid info: unknown method dropped, falsy = not paid', () => {
   assert.equal(normalizePaidInfo(null), null);
   assert.equal(normalizePaidInfo(false), null);
-  assert.deepEqual(normalizePaidInfo({ date: '2026-12-15', method: 'Zelle' }), { dateText: 'December 15, 2026', method: 'Zelle' });
+  assert.deepEqual(normalizePaidInfo({ date: '2026-12-15', method: 'Card' }), { dateText: 'December 15, 2026', method: 'Card' });
+  // Zelle was removed at the owner's request (2026-12-15).
+  assert.deepEqual(normalizePaidInfo({ date: '2026-12-15', method: 'Zelle' }), { dateText: 'December 15, 2026', method: '' });
   assert.deepEqual(normalizePaidInfo({ date: '2026-12-15', method: 'Bitcoin' }), { dateText: 'December 15, 2026', method: '' });
   assert.deepEqual(normalizePaidInfo(true), { dateText: '', method: '' });
 });
@@ -76,7 +78,7 @@ const scenarios = [];
 test.each(scenarios.map(s => [s.name, s]))('%s: same prices, Balance Due $0', (_, s) => {
   const base = { columns: s.cols, advanceAmount: s.advance, ...s.priceOpts };
   const unpaid = buildInvoiceModel(s.make(), base);
-  const paid = buildInvoiceModel(s.make(), { ...base, paid: { date: '2026-12-15', method: 'Zelle' } });
+  const paid = buildInvoiceModel(s.make(), { ...base, paid: { date: '2026-12-15', method: 'Cash' } });
   // Windows and every money line above the payments are unchanged.
   assert.deepEqual(paid.rows, unpaid.rows);
   assert.equal(paid.grandTotal, unpaid.grandTotal);
@@ -96,7 +98,7 @@ test.each(scenarios.map(s => [s.name, s]))('%s: same prices, Balance Due $0', (_
     assert.equal(value(paid, 'Amount Paid'), money(paid.grandTotal));
     assert.ok(!labels(paid).includes('Final Payment (received)'));
   }
-  assert.deepEqual(paid.paidHeaderLines, ['Paid on: December 15, 2026', 'Paid by: Zelle']);
+  assert.deepEqual(paid.paidHeaderLines, ['Paid on: December 15, 2026', 'Paid by: Cash']);
   assert.ok(paid.notes.some(n => /paid in full/i.test(n)));
   // Unpaid: the old lines, no stamp.
   assert.equal(unpaid.paid, null);

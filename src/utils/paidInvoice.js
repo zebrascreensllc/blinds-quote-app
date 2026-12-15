@@ -8,7 +8,7 @@
 
 import { formatMoney } from './formatters';
 
-export const PAYMENT_METHODS = ['Cash', 'Check', 'Zelle', 'Card'];
+export const PAYMENT_METHODS = ['Cash', 'Check', 'Card'];
 
 export const PAID_GREEN = '15803D';
 
@@ -71,7 +71,7 @@ export function paymentSummaryLines(grand, advanceAmount, paidInfo) {
   return lines;
 }
 
-/** Header lines under "Date:" on a paid invoice, e.g. ["Paid on: December 15, 2026", "Paid by: Zelle"]. */
+/** Header lines under "Date:" on a paid invoice, e.g. ["Paid on: December 15, 2026", "Paid by: Cash"]. */
 export function paidHeaderLines(paidInfo) {
   if (!paidInfo) return [];
   const lines = [];

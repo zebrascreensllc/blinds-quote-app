@@ -412,7 +412,7 @@ export default function InvoiceDialog({ quote, quotes, uid, grandMin, onClose, k
             <label style={labelStyle} htmlFor="invoice-paid-date">Date paid</label>
             <input id="invoice-paid-date" type="date" value={paidDate} onChange={(e) => setPaidDate(e.target.value)} style={{ ...inputStyle, marginBottom: '12px', minHeight: '44px' }} />
             <span style={labelStyle}>Paid by (optional)</span>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '6px', marginBottom: '4px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px', marginBottom: '4px' }}>
               {PAYMENT_METHODS.map(m => {
                 const on = paidMethod === m;
                 return (
