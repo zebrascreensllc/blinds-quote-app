@@ -433,7 +433,7 @@ export function buildInvoiceModel(quote, { advanceAmount = 0, discountAmount = 0
   return withPaid(finishModel(quote, cols, rows, highlights, summary, grandTotal, finalGrand, finalRemaining), paidInfo);
 }
 
-// A paid invoice: the stamp + "Paid on / Paid by" lines in the header and a
+// A paid invoice: the stamp + a "Paid on" line in the header and a
 // thank-you note under the totals. An unpaid invoice gets paid: null and
 // prints exactly as before.
 function withPaid(model, paidInfo) {
