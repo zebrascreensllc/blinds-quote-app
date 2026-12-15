@@ -1,5 +1,5 @@
 // Run with: CI=true npx react-scripts test --watchAll=false src/utils/sheetInvoice.test.js
-// "Create Invoice from this Sheet" (2026-12-14): the sheet's final sizes and
+// "Save Sheet to Quote" (2026-12-14): the sheet's final sizes and
 // fabric become the quote's next version (quoted prices kept), then the
 // invoice opens. Covers every way a sheet is made and older saved quotes.
 import assert from 'assert';
@@ -258,4 +258,42 @@ test('motor-only sheet rows added on the sheet become items', () => {
   const plan = planSheetInvoice(sheet, [q], deps, opts);
   assert.equal(plan.quoteData.motorOnlyItems.length, 1);
   assert.ok(invoiceTotalsOf(plan.quoteData).min > invoiceTotalsOf(q).min);
+});
+
+// ---- "Old vs new" card (2026-12-15) ----
+import { sheetCompareRows, hasSheetCompare } from './sheetCompare';
+
+test('the new version records each window\'s old size and price; the card pairs them', () => {
+  const q = baseQuote({ editedPrices: { perWindowPrices: { '1_1': 222 } } });
+  const sheet = pulledSheet(q);
+  sheet.rows = sheet.rows.filter(r => r.locationBase !== 'Office');
+  const plan = planSheetInvoice(sheet, [q], deps, opts);
+  const fs = plan.quoteData.fromSheet;
+  assert.equal(fs.previousQuoteId, 'q1');
+  assert.equal(fs.previousVersion, 'v1');
+  assert.equal(fs.sheetId, 's1');
+  assert.equal(Math.round(fs.previousGrandMin * 100), Math.round(plan.before.min * 100));
+  assert.deepEqual(fs.removed.map(r => r.name), ['Office']);
+  assert.ok(hasSheetCompare(plan.quoteData));
+  const rows = sheetCompareRows(fs, plan.quoteData.rooms);
+  assert.equal(rows.length, 4);
+  assert.deepEqual(rows.map(r => r.oldSize), ['35 x 70', '35 x 70', '35 x 70', '48 x 60']);
+  assert.deepEqual(rows.map(r => r.newSize), ['34 3/4 x 70', '34 3/4 x 70', '34 3/4 x 70', '47 3/4 x 60']);
+  assert.deepEqual(rows.map(r => r.priceKept), ['quoted', 'quoted', 'quoted', 'manual']);
+  assert.equal(rows[3].oldPrice, 222);
+  // No undefined anywhere (Firestore rejects it).
+  assert.ok(!JSON.stringify(fs, (k, v) => (v === undefined ? '__UNDEF__' : v)).includes('__UNDEF__'));
+});
+
+test('the card never pairs a window with another one\'s old price after rooms move', () => {
+  const q = baseQuote();
+  const plan = planSheetInvoice(pulledSheet(q), [q], deps, opts);
+  const fs = plan.quoteData.fromSheet;
+  // Save All Changes later deleted "Living Room 1": the next room slides into a different key/name.
+  const rooms = plan.quoteData.rooms.slice(1).map((r, i) => ({ ...r, id: plan.quoteData.rooms[i].id }));
+  const rows = sheetCompareRows(fs, rooms);
+  rows.forEach(r => assert.equal(fs.windows[r.key].name, r.name));
+  assert.ok(rows.length < 4);
+  assert.deepEqual(sheetCompareRows(null, rooms), []);
+  assert.equal(hasSheetCompare(q), false);
 });

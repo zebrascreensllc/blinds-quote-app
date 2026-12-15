@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { Copy, Check, Edit2, Trash2, Share2, Files, Archive } from 'lucide-react';
 import { buildInvoiceLineItems } from '../../utils/invoiceExport';
 import InvoiceDialog from './InvoiceDialog';
@@ -21,10 +21,6 @@ export default function QuoteActionButtons({
   grandMin,
   loadQuoteForEdit,
   safeDeleteQuotes,
-  // "Create Invoice from this Sheet" opens this quote with the invoice
-  // sheet already open (same checks as tapping Create Invoice).
-  autoOpenInvoiceFor = null,
-  clearAutoOpenInvoice = () => {},
   selectedQuote,
   setCopiedId,
   setSelectedQuote,
@@ -71,15 +67,6 @@ export default function QuoteActionButtons({
     // one sheet (InvoiceDialog) instead of a chain of prompts.
     setShowInvoiceDialog(true);
   };
-  // Opened from "Create Invoice from this Sheet": open the invoice once.
-  const autoOpenedRef = useRef(null);
-  useEffect(() => {
-    if (!autoOpenInvoiceFor || autoOpenInvoiceFor !== selectedQuote?.id || autoOpenedRef.current === autoOpenInvoiceFor) return;
-    autoOpenedRef.current = autoOpenInvoiceFor;
-    clearAutoOpenInvoice();
-    startInvoice();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoOpenInvoiceFor, selectedQuote?.id]);
   return (
     <>
       {showInvoiceDialog && (

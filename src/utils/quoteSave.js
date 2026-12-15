@@ -1,7 +1,7 @@
 // What "Generate Quote" saves, as pure functions (no React, no Firestore), so
 // that every way of saving a quote version goes through ONE set of rules:
 //   - the Quote Create / Edit form (App.js generateQuote)
-//   - "Create Invoice from this Sheet" (Supplier Measurements, 2026-12-14),
+//   - "Save Sheet to Quote" (Supplier Measurements, 2026-12-14),
 //     which saves the sheet's measurements as the next version WITHOUT
 //     opening the form, then opens the invoice.
 // Rules kept here (see CLAUDE.md case study): blank groups dropped and prices

@@ -13,6 +13,8 @@ import { hasPendingTableEdits, UNSAVED_LEAVE_MESSAGE } from '../../utils/pending
 import CurrentPricingSection from './CurrentPricingSection';
 import PricingDetailsSection from './PricingDetailsSection';
 import QuoteActionButtons from './QuoteActionButtons';
+import SheetCompareCard from './SheetCompareCard';
+import { hasSheetCompare } from '../../utils/sheetCompare';
 
 const BLIND_TYPES = ['Roller', 'Zebra', 'Roman', 'Bamboo (Roller)', 'Bamboo (Roman)'];
 
@@ -81,8 +83,6 @@ export default function QuoteDetailScreen({
   priceEditMode,
   quotes,
   safeDeleteQuotes,
-  autoOpenInvoiceFor = null,
-  clearAutoOpenInvoice = () => {},
   selectedQuote,
   setActiveEditText,
   setActiveEditTextMax,
@@ -288,6 +288,9 @@ export default function QuoteDetailScreen({
     };
 
     let totalMin = 0, totalMax = 0;
+    // Per window: the set price (or null) and the price from its size, for
+    // the "Old vs new" card (SheetCompareCard).
+    const pricesByKey = {};
     // ✅ NEW: Supplier-side cost breakdown for the Pricing Comparison section.
     // Computed from the physical specs of each window (fabric, size, motor, solar) -
     // NOT from any price override, since what you charge the client doesn't change
@@ -441,6 +444,10 @@ export default function QuoteDetailScreen({
         // totals use that instead.
         const priceKey = group._key || `${room.id}_${groupIdx}`;
         const overridePrice = getOverridePrice(priceKey);
+        {
+          const perQty = parseInt(group.quantity) || 1;
+          pricesByKey[priceKey] = { override: overridePrice, computedMin: q.baseMinQuote / perQty, computedMax: q.baseMaxQuote / perQty };
+        }
 
         if (overridePrice !== null) {
           const quantity = parseInt(group.quantity) || 1;
@@ -792,6 +799,18 @@ export default function QuoteDetailScreen({
                 ))}
               </div>
             </div>
+          )}
+
+          {hasSheetCompare(selectedQuote) && (
+            <SheetCompareCard
+              quote={selectedQuote}
+              effectiveRooms={effectiveRooms}
+              pricesByKey={pricesByKey}
+              grandMin={grandMin}
+              grandMax={grandMax}
+              tableEditValues={tableEditValues}
+              setTableEditValues={setTableEditValues}
+            />
           )}
 
           <PricingDetailsSection
@@ -1148,8 +1167,6 @@ export default function QuoteDetailScreen({
             grandMin={grandMin}
             loadQuoteForEdit={loadQuoteForEdit}
             safeDeleteQuotes={safeDeleteQuotes}
-            autoOpenInvoiceFor={autoOpenInvoiceFor}
-            clearAutoOpenInvoice={clearAutoOpenInvoice}
             selectedQuote={selectedQuote}
             setCopiedId={setCopiedId}
             setSelectedQuote={setSelectedQuote}

@@ -741,7 +741,7 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
     // tidied (35-1/2 / 35½ -> 35 1/2); on Edit an untouched size keeps its
     // saved text so the older quote's price never shifts on its own.
     // The checks and the rooms to save live in utils/quoteSave.js, shared
-    // with "Create Invoice from this Sheet" so both save by the same rules.
+    // with "Save Sheet to Quote" so both save by the same rules.
     const prepared = prepareQuoteSave(formData, editingQuote);
     if (prepared.problems.length > 0) {
       const problems = prepared.problems;
@@ -1029,14 +1029,16 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
     }
   };
 
-  // "Create Invoice from this Sheet" (owner's request, 2026-12-14): the sheet
-  // has the final sizes and fabric, so save them as the quote's next version
-  // WITHOUT the form, keeping each window's quoted price, then open the
-  // invoice. Planned in utils/sheetInvoice.js (same save rules as the form).
-  // Nothing is saved until the owner says OK to the summary.
+  // "Save Sheet to Quote" (owner's requests, 2026-12-14/15): the sheet has
+  // the final sizes and fabric, so save them as the quote's next version
+  // WITHOUT the form, keeping each window's quoted price, then open that
+  // version: its "Old vs new" card (SheetCompareCard) shows the old and new
+  // size and price of every window, prices can be changed there, and the
+  // invoice / quote PDF are made from it as usual. Planned in
+  // utils/sheetInvoice.js (same save rules as the form). Nothing is saved
+  // until the owner says OK to the summary.
   const sheetInvoiceBusyRef = useRef(false);
-  const [autoOpenInvoiceFor, setAutoOpenInvoiceFor] = useState(null);
-  const createInvoiceFromSheet = async (sheet) => {
+  const saveSheetToQuote = async (sheet) => {
     if (sheetInvoiceBusyRef.current) return;
     sheetInvoiceBusyRef.current = true;
     try {
@@ -1044,20 +1046,20 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
       let plan = planSheetInvoice(sheet, quotes, deps);
       if (plan.status === 'noQuote') {
         if (plan.reason === 'multiple') {
-          alert('This sheet combines several quotes, so it can\'t make one invoice.\n\nOpen each client\'s own quote to make their invoice.');
+          alert('This sheet combines several quotes, so it can\'t be saved to one quote.\n\nOpen each client\'s own quote instead.');
           return;
         }
         const why = plan.reason === 'missing'
           ? 'The quote this sheet came from no longer exists'
           : `No quote was found for "${sheet.clientNames?.[0] || 'this client'}"`;
-        if (window.confirm(`${why}, so there are no prices to put on an invoice yet.\n\nMake the quote from this sheet first (you add the phone number and check the prices), then tap Create Invoice on the quote.\n\nStart the quote now?`)) {
+        if (window.confirm(`${why}, so there is no quote to save these measurements to yet.\n\nMake the quote from this sheet first (you add the phone number and check the prices).\n\nStart the quote now?`)) {
           generateQuoteFromSheet(sheet);
         }
         return;
       }
       const label = plan.quote.quoteName || `${plan.quote.clientName} ${plan.quote.version || ''}`.trim();
       if (plan.status === 'empty') {
-        alert('This sheet has no windows to put on an invoice.');
+        alert('This sheet has no windows to put on a quote.');
         return;
       }
       if (plan.status === 'problems') {
@@ -1065,21 +1067,20 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
         alert(`Please fix these on the sheet first:\n\n${problems.slice(0, 8).map(p => `• ${p}`).join('\n')}${problems.length > 8 ? `\n...and ${problems.length - 8} more` : ''}\n\nSizes are in inches, e.g. 35, 35 1/2, 35.5 or 2'11".`);
         return;
       }
-      const openInvoice = (quote) => {
+      const openQuote = (quote) => {
         setSelectedQuote(JSON.parse(JSON.stringify(quote)));
-        setAutoOpenInvoiceFor(quote.id);
         setCurrentView('history');
       };
       if (plan.status === 'unchanged') {
-        if (window.confirm(`"${label}" already has this sheet's sizes, fabric and prices.\n\nOpen its invoice? (No new version is needed.)`)) openInvoice(plan.quote);
+        if (window.confirm(`"${label}" already has this sheet's sizes, fabric and prices, so no new version is needed.\n\nOpen it?`)) openQuote(plan.quote);
         return;
       }
       // A price RANGE typed before the fabric was known: same question as the form.
       if (plan.staleRangeKeys.length > 0) {
         const n = plan.staleRangeKeys.length;
-        const clear = window.confirm(`${n} window${n > 1 ? 's have' : ' has a'} manually-set price ESTIMATE${n > 1 ? 's' : ''} (a range) from before a fabric was chosen.\n\nClear ${n > 1 ? 'those estimates' : 'that estimate'} so the invoice uses exact pricing from the sheet's fabric?\n\nCancel keeps the old estimate exactly as it is.`);
+        const clear = window.confirm(`${n} window${n > 1 ? 's have' : ' has a'} manually-set price ESTIMATE${n > 1 ? 's' : ''} (a range) from before a fabric was chosen.\n\nClear ${n > 1 ? 'those estimates' : 'that estimate'} so the new version uses exact pricing from the sheet's fabric?\n\nCancel keeps the old estimate exactly as it is.`);
         if (clear) plan = planSheetInvoice(sheet, quotes, deps, { clearStaleRanges: true });
-        if (plan.status === 'unchanged') { openInvoice(plan.quote); return; }
+        if (plan.status === 'unchanged') { openQuote(plan.quote); return; }
         if (plan.status !== 'newVersion') return;
       }
       const { quoteData, before, after } = plan;
@@ -1104,8 +1105,8 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
       if (plan.resolved.how === 'client') lines.push('• This sheet was matched to the quote by client name');
       if (plan.resolved.how === 'newer') lines.push(`• The newest version is used (the sheet was made from "${plan.resolved.fromName}")`);
       const ok = window.confirm(
-        'Create the invoice from this sheet?\n\n' +
-        `This saves ${quoteData.version} of "${label}" with the sheet's sizes, fabric, motors and cassettes, then opens the invoice.\n\n` +
+        'Save this sheet to the quote?\n\n' +
+        `This saves ${quoteData.version} of "${label}" with the sheet's sizes, fabric, motors and cassettes. Next you see old vs new prices and can change them before making the invoice or PDF.\n\n` +
         `Grand total: ${money(before)} → ${money(after)} ${change}\n` +
         (lines.length ? `${lines.join('\n')}\n` : '') +
         '\nCancel saves nothing.'
@@ -1114,14 +1115,14 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
       const result = await updateQuotes([...quotes, quoteData]);
       if (!result.success) {
         const reason = result.errors.slice(0, 2).map(e => e.message).join('\n');
-        alert(`⚠️ The new version could not be saved, so no invoice was made.\n\n${reason}\n\nPlease try again in a moment.`);
+        alert(`⚠️ The new version could not be saved.\n\n${reason}\n\nPlease try again in a moment.`);
         return;
       }
       if (result.queued) alert(`✅ Saved ${quoteData.version}.${offlineNote(result)}`);
-      openInvoice(quoteData);
+      openQuote(quoteData);
     } catch (error) {
-      console.error('Error creating invoice from sheet:', error);
-      alert('❌ Could not make the invoice from this sheet. Nothing was saved. Please try again.');
+      console.error('Error saving sheet to quote:', error);
+      alert('❌ Could not save this sheet to the quote. Nothing was saved. Please try again.');
     } finally {
       sheetInvoiceBusyRef.current = false;
     }
@@ -1203,8 +1204,6 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
             quotes={quotes}
             uid={uid}
             safeDeleteQuotes={safeDeleteQuotes}
-            autoOpenInvoiceFor={autoOpenInvoiceFor}
-            clearAutoOpenInvoice={() => setAutoOpenInvoiceFor(null)}
             selectedQuote={selectedQuote}
             setActiveEditText={setActiveEditText}
             setActiveEditTextMax={setActiveEditTextMax}
@@ -1247,7 +1246,7 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
         )
       )}
       {currentView === 'statistics' && <StatisticsScreen quotes={quotes} setCurrentView={setCurrentView} uid={uid} />}
-      {currentView === 'bulkMeasurements' && <BulkMeasurements quotes={quotes} onBack={() => setCurrentView('menu')} uid={uid} generateQuoteFromSheet={generateQuoteFromSheet} createInvoiceFromSheet={createInvoiceFromSheet} />}
+      {currentView === 'bulkMeasurements' && <BulkMeasurements quotes={quotes} onBack={() => setCurrentView('menu')} uid={uid} generateQuoteFromSheet={generateQuoteFromSheet} saveSheetToQuote={saveSheetToQuote} />}
       {currentView === 'analysis' && <OrderAnalysis quotes={quotes} onBack={() => setCurrentView('menu')} uid={uid} />}
     </div>
   );

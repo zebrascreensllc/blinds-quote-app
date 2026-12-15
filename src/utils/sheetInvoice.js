@@ -1,4 +1,4 @@
-// "Create Invoice from this Sheet" (Supplier Measurements, owner's request
+// "Save Sheet to Quote" (Supplier Measurements, owner's request
 // 2026-12-14). The sheet usually has the FINAL sizes and fabric, but invoices
 // are made from the quote, so the owner had to copy everything back into the
 // quote by hand. This plans the whole thing without opening the quote form:
@@ -11,7 +11,7 @@
 //      (owner: "I don't want ... changing prices"), unless asked to re-price
 //   5. compare the invoice it would make with the newest version's invoice:
 //      identical = no new version needed.
-// Pure functions: App.js shows the confirm, saves, and opens the invoice.
+// Pure functions: App.js shows the confirm, saves, and opens the new version.
 
 import { buildRoomsFromSheet, resolveSheetQuote } from './sheetToQuote';
 import { prepareQuoteSave, buildQuoteData, sanitizeHub } from './quoteSave';
@@ -26,7 +26,7 @@ const BLANK_ROOM = () => ({
  * The quote form's data for a new version of `quote` built from a sheet:
  * client details, hub and other expenses from the quote; rooms and
  * motor-only items from the sheet. Shared by "Generate Quote from this
- * Sheet" (opens the form) and "Create Invoice from this Sheet" (saves it).
+ * Sheet" (opens the form) and "Save Sheet to Quote" (saves it).
  */
 export function sheetVersionFormData(quote, rooms, motorOnlyItems, today = new Date().toISOString().split('T')[0]) {
   return {
@@ -100,7 +100,7 @@ export function invoiceTotalsOf(quote) {
 }
 
 /**
- * Plans "Create Invoice from this Sheet".
+ * Plans "Save Sheet to Quote".
  * deps: { detect(fabricInput) -> blindTypes, parse (parseUnits) }
  * options: { keepQuotedPrices = true, clearStaleRanges = false, now, id }
  * Returns one of:
@@ -130,6 +130,10 @@ export function planSheetInvoice(sheet, quotes, deps, options = {}) {
   let keptManual = 0;
   const repriced = [];
   const coveredNewKeys = new Set();
+  const usedOldKeys = new Set();
+  // For the "Compared with vN" card on the new version: each window's size
+  // and price on the quote it came from.
+  const windows = {};
   Object.entries(prepared.keyTargets || {}).forEach(([oldKey, newKeys]) => {
     const old = groupAt(quote.rooms, oldKey);
     // Not a window of the saved quote (a room made from sheet-only rows):
@@ -137,27 +141,63 @@ export function planSheetInvoice(sheet, quotes, deps, options = {}) {
     if (!old || !old.group) return;
     newKeys.forEach(newKey => {
       coveredNewKeys.add(newKey);
+      usedOldKeys.add(oldKey);
       const now = groupAt(prepared.rooms, newKey);
       const hadManual = prepared.savedPricesRemapped[newKey] !== undefined;
       const qty = parseInt(now?.group?.quantity) || 1;
-      if (hadManual) { keptManual += qty; return; }
+      const record = (priceKept) => {
+        windows[newKey] = {
+          name: String(now?.room?.name || ''),
+          oldName: String(old.room.name || ''),
+          oldWidth: String(old.group.width ?? ''),
+          oldHeight: String(old.group.height ?? ''),
+          oldFabric: String(old.room.fabricInput || ''),
+          oldPrice: oldPrices[oldKey] !== undefined ? oldPrices[oldKey] : null,
+          priceKept
+        };
+      };
+      if (hadManual) { keptManual += qty; record('manual'); return; }
       if (keepQuotedPrices && old && now && sameProduct(now.room, now.group, old.room, old.group) && oldPrices[oldKey] !== undefined) {
         lockedPrices[newKey] = oldPrices[oldKey];
         kept += qty;
+        record('quoted');
         return;
       }
+      record(null);
       repriced.push({ key: newKey, name: now?.room?.name || '', qty });
     });
   });
+  // Quote windows that are not on the sheet any more.
+  const removed = [];
+  (quote.rooms || []).forEach(room => (room.windowGroups || []).forEach((g, i) => {
+    const key = `${room.id}_${i}`;
+    if (usedOldKeys.has(key)) return;
+    removed.push({ name: String(room.name || ''), width: String(g.width ?? ''), height: String(g.height ?? ''), qty: parseInt(g.quantity) || 1, price: oldPrices[key] !== undefined ? oldPrices[key] : null });
+  }));
   const added = [];
   prepared.rooms.forEach(room => (room.windowGroups || []).forEach((g, i) => {
     const key = `${room.id}_${i}`;
     if (!coveredNewKeys.has(key)) added.push({ key, name: room.name || '', qty: parseInt(g.quantity) || 1 });
   }));
 
-  const { quoteData } = buildQuoteData(formData, quote, quotes, { ...prepared, savedPricesRemapped: lockedPrices }, {
+  const { quoteData: built } = buildQuoteData(formData, quote, quotes, { ...prepared, savedPricesRemapped: lockedPrices }, {
     clearStaleRanges: !!options.clearStaleRanges, now: options.now, id: options.id
   });
+  const before = invoiceTotalsOf(quote);
+  // What this version was made from, for the comparison card (read only by
+  // SheetCompareCard; nothing prices from it). Replaces any older record.
+  const quoteData = {
+    ...built,
+    fromSheet: {
+      sheetId: String(sheet?.id || ''),
+      previousQuoteId: quote.id,
+      previousVersion: String(quote.version || ''),
+      previousGrandMin: before.min,
+      previousGrandMax: before.max,
+      windows,
+      removed
+    }
+  };
 
   if (invoiceFingerprint(quoteData) === invoiceFingerprint(quote)) {
     return { status: 'unchanged', quote, resolved };
@@ -166,7 +206,7 @@ export function planSheetInvoice(sheet, quotes, deps, options = {}) {
     status: 'newVersion',
     quote,
     quoteData,
-    before: invoiceTotalsOf(quote),
+    before,
     after: invoiceTotalsOf(quoteData),
     kept,
     keptManual,

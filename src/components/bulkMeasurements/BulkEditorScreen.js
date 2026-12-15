@@ -161,7 +161,7 @@ export default function BulkEditorScreen({
   activeSheet,
   onBack,
   generateQuoteFromSheet,
-  createInvoiceFromSheet,
+  saveSheetToQuote,
   syncStatus,
   updateActiveSheet,
   updateRow,
@@ -318,21 +318,22 @@ export default function BulkEditorScreen({
             fresh Quote Create draft from the sheet's own rows (location,
             width/height, fabric, motor, solar) instead of retyping
             everything the client's windows already say. */}
-        {/* One tap from the final measurements to the invoice (owner's
-            request, 2026-12-14): saves the sheet as the quote's next
-            version (quoted prices kept) and opens the invoice. App.js shows
-            the old/new total first; Cancel saves nothing. */}
-        {createInvoiceFromSheet && (
+        {/* One tap from the final measurements to the quote (owner's
+            requests, 2026-12-14/15): saves the sheet as the quote's next
+            version (quoted prices kept) and opens it with an "Old vs new"
+            card, where prices can be changed before the invoice/PDF.
+            App.js shows the old/new total first; Cancel saves nothing. */}
+        {saveSheetToQuote && (
           <button
-            onClick={() => createInvoiceFromSheet(activeSheet)}
+            onClick={() => saveSheetToQuote(activeSheet)}
             style={{ width: '100%', padding: '12px', marginBottom: '6px', borderRadius: '8px', background: '#0e7490', color: '#fff', border: 'none', fontWeight: 'bold', fontSize: '14px', cursor: 'pointer' }}
           >
-            🧾 Create Invoice from this Sheet
+            💾 Save Sheet to Quote (new version)
           </button>
         )}
-        {createInvoiceFromSheet && (
+        {saveSheetToQuote && (
           <p style={{ color: '#888', fontSize: '12px', margin: '0 0 10px' }}>
-            Saves this sheet's sizes and fabric as the quote's next version, keeps the quoted prices, then opens the invoice. You see the total first.
+            Makes the quote's next version with these sizes and fabric (quoted prices kept). Then you see old vs new prices, can change them, and make the invoice or PDF.
           </p>
         )}
         <button
