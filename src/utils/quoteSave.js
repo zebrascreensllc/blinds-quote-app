@@ -7,7 +7,8 @@
 // Rules kept here (see CLAUDE.md case study): blank groups dropped and prices
 // re-keyed (pruneRooms/remapPriceKeysMulti), editedPrices carried forward,
 // stale range estimates found, version number from the lineage, older quotes
-// keep their pricing flags (ESTIMATE_BY_BLIND_TYPE / CHARGE_AUTO_S3_CASSETTE).
+// keep their pricing flags (ESTIMATE_BY_BLIND_TYPE / CHARGE_AUTO_S3_CASSETTE /
+// ROUND_WINDOW_PRICE_CENTS).
 
 import { DEFAULT_HUB, getPricingSnapshot } from './constants';
 import { getQuoteNamePrefix } from './pricing';
@@ -130,7 +131,8 @@ export function buildQuoteData(rawFormData, editingQuote, quotes, prepared, opti
     pricing: {
       ...pricingSnapshot,
       ...((editingQuote && editingQuote.pricing?.ESTIMATE_BY_BLIND_TYPE !== true) ? { ESTIMATE_BY_BLIND_TYPE: false } : {}),
-      ...((editingQuote && editingQuote.pricing?.CHARGE_AUTO_S3_CASSETTE !== true) ? { CHARGE_AUTO_S3_CASSETTE: false } : {})
+      ...((editingQuote && editingQuote.pricing?.CHARGE_AUTO_S3_CASSETTE !== true) ? { CHARGE_AUTO_S3_CASSETTE: false } : {}),
+      ...((editingQuote && editingQuote.pricing?.ROUND_WINDOW_PRICE_CENTS !== true) ? { ROUND_WINDOW_PRICE_CENTS: false } : {})
     },
     createdDate: editingQuote ? editingQuote.createdDate : now,
     updatedDate: now,

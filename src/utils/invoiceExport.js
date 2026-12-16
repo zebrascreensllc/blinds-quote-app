@@ -5,7 +5,8 @@ import {
 import { PRICING_DATA } from '../data/pricingData';
 import { SALES_TAX_RATE } from './constants';
 import { calculateGroupQuote, getBlindTypeFromFabric, getHubTotal, estimateBlindTypes, motorizedWindowsInRoom, estimateOptionTotals, optionGrandTotals } from './pricing';
-import { formatMoney, formatPrice, sizeForDisplay } from './formatters';
+// Client documents print amounts with thousands commas ($1,603.06).
+import { formatMoneyText as formatMoney, formatPriceText as formatPrice, sizeForDisplay } from './formatters';
 import { quoteCassetteLabel } from './cassette';
 import { INVOICE_BUSINESS, TERMS_AND_CONDITIONS, WARRANTY_SUMMARY, WARRANTY_SECTIONS } from './invoiceContent';
 import zebraLogoUrl from '../assets/zebra-logo.png';
@@ -240,6 +241,13 @@ function buildInvoiceNumber(quote, prefix = 'INV') {
 // quote screen); an exact price keeps cents. Same rule as the Price
 // Breakdown Excel. Used by the client QUOTE document only - the invoice is
 // always a single number.
+// "Motor windows 3*$80  $240". A motor/solar the owner set to $0 (given
+// free) reads "Motor windows 3 ... Included" instead of "3*$0 = $0".
+export const perWindowExtraLine = (name, count, each, total) => (
+  Math.abs(Number(total) || 0) < 0.005
+    ? { label: `${name} ${count}`, value: 'Included' }
+    : { label: `${name} ${count}*$${formatMoney(each)}`, value: `$${formatMoney(total)}` }
+);
 const signedMoney = (n) => (n < 0 ? `-$${formatMoney(-n)}` : `$${formatMoney(n)}`);
 
 export const fmtMaybeRange = (min, max) => (
@@ -411,9 +419,9 @@ export function buildInvoiceModel(quote, { advanceAmount = 0, discountAmount = 0
     summary.push(...paymentSummaryLines(shortGrand, advanceAmount, paidInfo));
     return withPaid(finishModel(quote, cols, rows, highlights, summary, grandTotal, shortGrand, paidInfo ? 0 : shortGrand - advanceAmount), paidInfo);
   }
-  if (motorCount > 0) summary.push({ label: `Motor windows ${motorCount}*$${formatMoney(effectiveMotorCost)}`, value: `$${formatMoney(motorGrandTotal)}` });
-  if (smallMotorCount > 0) summary.push({ label: `${SMALL_MOTOR_INVOICE_LABEL} windows ${smallMotorCount}*$${formatMoney(effectiveSmallMotorCost)}`, value: `$${formatMoney(smallMotorGrandTotal)}` });
-  if (solarCount > 0) summary.push({ label: `Solar windows ${solarCount}*$${formatMoney(effectiveSolarCost)}`, value: `$${formatMoney(solarGrandTotal)}` });
+  if (motorCount > 0) summary.push(perWindowExtraLine('Motor windows', motorCount, effectiveMotorCost, motorGrandTotal));
+  if (smallMotorCount > 0) summary.push(perWindowExtraLine(`${SMALL_MOTOR_INVOICE_LABEL} windows`, smallMotorCount, effectiveSmallMotorCost, smallMotorGrandTotal));
+  if (solarCount > 0) summary.push(perWindowExtraLine('Solar windows', solarCount, effectiveSolarCost, solarGrandTotal));
   if (quote.hub?.included) {
     const hubLabel = quote.hub.quantity > 1 ? `Hub ${quote.hub.quantity}*$${formatMoney(quote.hub.price)}` : 'Hub';
     summary.push({ label: hubLabel, value: hubTotal === 0 ? 'Complimentary' : `$${formatMoney(hubTotal)}` });
@@ -474,9 +482,9 @@ function buildQuoteDocModel(quote, { discountAmount = 0, columns, motorLabels = 
 
   const summary = [];
   if (columnKeys.includes('unitPrice')) {
-    if (totals.motorCount > 0) summary.push({ label: `Motor windows ${totals.motorCount}*$${formatMoney(totals.effectiveMotorCost)}`, value: `$${formatMoney(totals.motorGrandTotal)}` });
-    if (totals.smallMotorCount > 0) summary.push({ label: `${SMALL_MOTOR_INVOICE_LABEL} windows ${totals.smallMotorCount}*$${formatMoney(totals.effectiveSmallMotorCost)}`, value: `$${formatMoney(totals.smallMotorGrandTotal)}` });
-    if (totals.solarCount > 0) summary.push({ label: `Solar windows ${totals.solarCount}*$${formatMoney(totals.effectiveSolarCost)}`, value: `$${formatMoney(totals.solarGrandTotal)}` });
+    if (totals.motorCount > 0) summary.push(perWindowExtraLine('Motor windows', totals.motorCount, totals.effectiveMotorCost, totals.motorGrandTotal));
+    if (totals.smallMotorCount > 0) summary.push(perWindowExtraLine(`${SMALL_MOTOR_INVOICE_LABEL} windows`, totals.smallMotorCount, totals.effectiveSmallMotorCost, totals.smallMotorGrandTotal));
+    if (totals.solarCount > 0) summary.push(perWindowExtraLine('Solar windows', totals.solarCount, totals.effectiveSolarCost, totals.solarGrandTotal));
     if (quote.hub?.included) {
       const hubLabel = quote.hub.quantity > 1 ? `Hub ${quote.hub.quantity}*$${formatMoney(quote.hub.price)}` : 'Hub';
       summary.push({ label: hubLabel, value: totals.hubTotal === 0 ? 'Complimentary' : `$${formatMoney(totals.hubTotal)}` });

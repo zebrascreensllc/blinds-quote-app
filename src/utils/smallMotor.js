@@ -50,6 +50,18 @@ export const controlPatch = (choice) => {
   return patch;
 };
 
+/**
+ * A window's type in the CLIENT's words - the same words the invoice and the
+ * quote PDF/Word use (owner, 2026-11-26): "Motor with remote" for a small
+ * motor, "Smart motor" for a regular one, else "Cordless" / "Manual".
+ * Used by the Copy text (2026-12-16; it used to say "Small motor"/"Motor").
+ */
+export const clientControlLabel = (group) => {
+  if (isSmallMotor(group)) return SMALL_MOTOR_INVOICE_LABEL;
+  if (group && group.controlType === 'Motor') return 'Smart motor';
+  return (group && group.controlType) || 'Manual';
+};
+
 /** Client price per small motor: the quote's edited price, else its pricing snapshot, else $65. */
 export const smallMotorClientCost = (pricing, editedPrices) => {
   if (editedPrices && typeof editedPrices.smallMotorCost === 'number') return editedPrices.smallMotorCost;

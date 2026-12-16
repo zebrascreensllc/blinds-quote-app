@@ -14,7 +14,7 @@ import { buildInvoiceModel, buildInvoiceDocument, invoiceFileName } from './invo
 import { buildInvoicePdf } from './invoicePdf';
 import { paidDateText, normalizePaidInfo, todayIso, paymentSummaryLines } from './paidInvoice';
 import { getPricingSnapshot } from './constants';
-import { formatMoney } from './formatters';
+import { formatMoneyText as formatMoney } from './formatters'; // the invoice prints thousands commas
 
 const snap = getPricingSnapshot();
 const legacySnap = (() => { const s = { ...snap }; delete s.ESTIMATE_BY_BLIND_TYPE; delete s.CHARGE_AUTO_S3_CASSETTE; return s; })();

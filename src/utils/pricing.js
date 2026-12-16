@@ -331,11 +331,22 @@ export const calculateGroupQuote = (group, fabricNumbers, blindType, totalMotori
   let baseProfitPerWindow = p.PROFIT_PER_WINDOW;
   const baseMinQuote = cost.minCost + (baseProfitPerWindow * quantity) + (surchargePerWindow * quantity);
   const baseMaxQuote = cost.maxCost + (baseProfitPerWindow * quantity) + (surchargePerWindow * quantity);
-  const safeBaseMinQuote = isNaN(baseMinQuote) ? 0 : baseMinQuote;
-  const safeBaseMaxQuote = isNaN(baseMaxQuote) ? 0 : baseMaxQuote;
+  // Cent rounding (2026-12-16, new quotes only): the invoice prints each
+  // window at its price to the cent, so a group of 3 at $180.3333 showed
+  // rows of $180.33 but a Total of $541.00. With ROUND_WINDOW_PRICE_CENTS in
+  // the quote's snapshot, each window's price is rounded to the cent FIRST
+  // and the group is that x quantity, so rows always add up to the Total.
+  // Snapshots without the flag (every quote saved before it) are unchanged.
+  const roundEach = p.ROUND_WINDOW_PRICE_CENTS === true;
+  const perWindowCents = (total) => Math.round((total / quantity) * 100) / 100 * quantity;
+  const baseMinUsed = roundEach ? perWindowCents(baseMinQuote) : baseMinQuote;
+  const baseMaxUsed = roundEach ? perWindowCents(baseMaxQuote) : baseMaxQuote;
+  const safeBaseMinQuote = isNaN(baseMinUsed) ? 0 : baseMinUsed;
+  const safeBaseMaxQuote = isNaN(baseMaxUsed) ? 0 : baseMaxUsed;
   
-  const minQuote = cost.minCost + (profitPerWindow * quantity) + (surchargePerWindow * quantity);
-  const maxQuote = cost.maxCost + (profitPerWindow * quantity) + (surchargePerWindow * quantity);
+  // The full price moves by the same rounding as the window price.
+  const minQuote = cost.minCost + (profitPerWindow * quantity) + (surchargePerWindow * quantity) + (baseMinUsed - baseMinQuote);
+  const maxQuote = cost.maxCost + (profitPerWindow * quantity) + (surchargePerWindow * quantity) + (baseMaxUsed - baseMaxQuote);
   
   const safeMinQuote = isNaN(minQuote) ? 0 : minQuote;
   const safeMaxQuote = isNaN(maxQuote) ? 0 : maxQuote;

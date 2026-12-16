@@ -39,6 +39,9 @@ export const getPricingSnapshot = () => ({
   // CHARGE_AUTO_S3_CASSETTE (so older quotes never change price).
   CASSETTE_UPGRADE_PER_SQM: 6,
   CHARGE_AUTO_S3_CASSETTE: true,
+  // Each window's price is rounded to the cent before adding (new quotes
+  // only), so invoice rows always add up to the Total. See calculateGroupQuote.
+  ROUND_WINDOW_PRICE_CENTS: true,
   CREATED_DATE: new Date().toISOString()
 });
 
