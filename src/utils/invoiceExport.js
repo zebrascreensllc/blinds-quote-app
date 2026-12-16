@@ -4,7 +4,7 @@ import {
 } from 'docx';
 import { PRICING_DATA } from '../data/pricingData';
 import { SALES_TAX_RATE } from './constants';
-import { calculateGroupQuote, getBlindTypeFromFabric, getHubTotal, estimateBlindTypes, estimateOptionTotals, optionGrandTotals } from './pricing';
+import { calculateGroupQuote, getBlindTypeFromFabric, getHubTotal, estimateBlindTypes, motorizedWindowsInRoom, estimateOptionTotals, optionGrandTotals } from './pricing';
 import { formatMoney, formatPrice, sizeForDisplay } from './formatters';
 import { quoteCassetteLabel } from './cassette';
 import { INVOICE_BUSINESS, TERMS_AND_CONDITIONS, WARRANTY_SUMMARY, WARRANTY_SECTIONS } from './invoiceContent';
@@ -48,7 +48,7 @@ export function buildInvoiceLineItems(quote, { motorLabels = null } = {}) {
         if (detectedType) { actualBlindType = detectedType; break; }
       }
     }
-    const motorizedCount = room.windowGroups.filter(w => w.controlType === 'Motor').length;
+    const motorizedCount = motorizedWindowsInRoom(room);
 
     room.windowGroups.forEach((group, groupIdx) => {
       const q = calculateGroupQuote(group, fabricNumbers, estimateBlindTypes(room, fabricNumbers, actualBlindType), motorizedCount, storedPricing);
@@ -95,7 +95,8 @@ export function buildInvoiceLineItems(quote, { motorLabels = null } = {}) {
           // The specific type from the measurement sheet, if any (display only).
           // With no sheet label: a small motor reads "Motor with remote" and a
           // regular motor (Zigbee by default) "Smart motor" (owner, 2026-11-26).
-          motorLabel: typeof groupLabels[i] === 'string' && groupLabels[i].trim() ? groupLabels[i].trim() : (isSmallMotor(group) ? SMALL_MOTOR_INVOICE_LABEL : (group.controlType === 'Motor' ? 'Smart motor' : null)),
+          // A Cordless blind says "Cordless" (it used to print "Manual", 2026-12-16).
+          motorLabel: typeof groupLabels[i] === 'string' && groupLabels[i].trim() ? groupLabels[i].trim() : (isSmallMotor(group) ? SMALL_MOTOR_INVOICE_LABEL : (group.controlType === 'Motor' ? 'Smart motor' : (group.controlType === 'Cordless' ? 'Cordless' : null))),
           // The exact type when a fabric is picked; otherwise every type
           // the room is still choosing between ("Roller / Zebra").
           blindType: fabricNumbers.length > 0 ? actualBlindType : (room.blindTypes || [actualBlindType]).join(' / '),
@@ -239,6 +240,8 @@ function buildInvoiceNumber(quote, prefix = 'INV') {
 // quote screen); an exact price keeps cents. Same rule as the Price
 // Breakdown Excel. Used by the client QUOTE document only - the invoice is
 // always a single number.
+const signedMoney = (n) => (n < 0 ? `-$${formatMoney(-n)}` : `$${formatMoney(n)}`);
+
 export const fmtMaybeRange = (min, max) => (
   typeof max === 'number' && Math.abs(max - min) >= 0.005
     ? formatPrice(min, max)
@@ -418,7 +421,9 @@ export function buildInvoiceModel(quote, { advanceAmount = 0, discountAmount = 0
   summary.push({ label: 'Total', value: `$${formatMoney(total)}`, bold: true });
   summary.push({ label: `Sales Tax ${formatMoney(taxRate * 100)}%`, value: `$${formatMoney(salesTax)}` });
   if (discountAmount > 0) summary.push({ label: 'Discount', value: `-$${formatMoney(discountAmount)}`, color: 'CC0000' });
-  if (otherExpensesAmount > 0) summary.push({ label: otherExpensesLabel, value: `$${formatMoney(otherExpensesAmount)}` });
+  // Any amount that changes the Grand Total gets its line, so the totals add up
+  // (an older quote may hold a negative one, see cleanOtherExpenses).
+  if (otherExpensesAmount !== 0) summary.push({ label: otherExpensesLabel, value: signedMoney(otherExpensesAmount) });
   // Agreed final price with the breakdown shown: one adjustment line bridges
   // the calculated Grand Total to the agreed one (rounded to cents first so
   // a sub-cent difference never prints as "-$0").
@@ -479,7 +484,7 @@ function buildQuoteDocModel(quote, { discountAmount = 0, columns, motorLabels = 
     summary.push({ label: 'Total', value: fmtMaybeRange(totals.total, totals.totalMax), bold: true });
     summary.push({ label: `Sales Tax ${formatMoney(totals.taxRate * 100)}%`, value: fmtMaybeRange(totals.salesTax, totals.salesTaxMax) });
     if (discount > 0) summary.push({ label: 'Discount', value: `-$${formatMoney(discount)}`, color: 'CC0000' });
-    if (totals.otherExpensesAmount > 0) summary.push({ label: totals.otherExpensesLabel, value: `$${formatMoney(totals.otherExpensesAmount)}` });
+    if (totals.otherExpensesAmount !== 0) summary.push({ label: totals.otherExpensesLabel, value: signedMoney(totals.otherExpensesAmount) });
   }
   summary.push({ label: 'Grand Total', value: fmtMaybeRange(totals.grandTotal, totals.grandTotalMax), bold: true, color: '0e7490' });
 
@@ -547,6 +552,32 @@ export function invoiceFileName(quote, ext, docType = 'invoice') {
 // keeps the iPhone share sheet allowed to open). A failed fetch is forgotten
 // so the next try fetches again.
 let logoPromise = null;
+// The logo is fetched from the app's own files. With no signal at a client's
+// house that fetch failed, so "Create Invoice" / "Download Quote" failed too
+// (2026-12-16). Now: a copy is kept on the phone (localStorage) the first
+// time it loads, the app warms it up when it starts, and if there's still no
+// logo the file is made without it instead of failing.
+const LOGO_CACHE_KEY = 'zebraInvoiceLogo-v1';
+const bytesToBase64 = (buf) => {
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+};
+const base64ToBytes = (b64) => {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out.buffer;
+};
+function cachedLogo() {
+  try {
+    const b64 = typeof localStorage !== 'undefined' ? localStorage.getItem(LOGO_CACHE_KEY) : null;
+    return b64 ? base64ToBytes(b64) : null;
+  } catch (e) {
+    return null;
+  }
+}
 export function loadLogoBytes() {
   if (!logoPromise) {
     logoPromise = fetch(zebraLogoUrl)
@@ -554,9 +585,28 @@ export function loadLogoBytes() {
         if (!response.ok) throw new Error(`Logo request failed (${response.status})`);
         return response.arrayBuffer();
       })
-      .catch(err => { logoPromise = null; throw err; });
+      .then(buf => {
+        try { if (typeof localStorage !== 'undefined' && !localStorage.getItem(LOGO_CACHE_KEY)) localStorage.setItem(LOGO_CACHE_KEY, bytesToBase64(buf)); } catch (e) { /* storage full: still fine online */ }
+        return buf;
+      })
+      .catch(err => {
+        logoPromise = null;
+        const cached = cachedLogo();
+        if (cached) return cached;
+        throw err;
+      });
   }
   return logoPromise;
+}
+// For making a file: the logo, or null (the file is made without it) when
+// there is no signal and no copy on the phone yet.
+export async function logoBytesOrNull() {
+  try {
+    return await loadLogoBytes();
+  } catch (e) {
+    console.warn('Invoice logo unavailable (no signal?) - making the file without it.', e);
+    return null;
+  }
 }
 
 /**
@@ -582,7 +632,7 @@ export function buildInvoiceDocument(quote, options = {}, logoBytes) {
             width: { size: 60, type: WidthType.PERCENTAGE },
             borders: NO_BORDERS,
             children: [
-              new Paragraph({ children: [new ImageRun({ type: 'png', data: logoBytes, transformation: { width: 200, height: 59 } })] }),
+              ...(logoBytes ? [new Paragraph({ children: [new ImageRun({ type: 'png', data: logoBytes, transformation: { width: 200, height: 59 } })] })] : [new Paragraph({ children: [new TextRun({ text: INVOICE_BUSINESS.name || 'Zebra Screens & Rollers', bold: true, size: 32 })] })]),
               new Paragraph({ spacing: { before: 100 }, children: [new TextRun({ text: INVOICE_BUSINESS.tagline, italics: true, size: 20 })] }),
               new Paragraph({ children: [new TextRun({ text: INVOICE_BUSINESS.addressLine1, size: 18, color: '555555' })] }),
               new Paragraph({ children: [new TextRun({ text: INVOICE_BUSINESS.addressLine2, size: 18, color: '555555' })] }),
@@ -683,7 +733,7 @@ export function buildInvoiceDocument(quote, options = {}, logoBytes) {
  * buildInvoiceDocument. options: { advanceAmount, discountAmount, columns }.
  */
 export async function generateInvoiceDocx(quote, options = {}) {
-  const logoBytes = await loadLogoBytes();
+  const logoBytes = await logoBytesOrNull();
   const doc = buildInvoiceDocument(quote, options, logoBytes);
   return Packer.toBlob(doc);
 }

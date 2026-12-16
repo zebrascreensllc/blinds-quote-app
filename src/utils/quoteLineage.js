@@ -35,7 +35,8 @@ export const getNextVersionNumber = (clientName, location, quotes = [], lineageI
   list.forEach(q => {
     const sameLineage = lineageId && lineageOf(q) === lineageId;
     // Exact match kept for the name+address rule (the old behaviour).
-    const sameName = q.clientName === clientName && q.location === location;
+    // Spaces around the name/address never make a different client.
+    const sameName = String(q.clientName ?? '').trim() === String(clientName ?? '').trim() && String(q.location ?? '').trim() === String(location ?? '').trim();
     if (sameLineage || sameName) max = Math.max(max, versionNumber(q));
   });
   return max + 1;
@@ -61,6 +62,9 @@ export const nextVersionInLineage = (quotes = [], lineageId) => {
  * share a name + address still share a group, as before.
  * Returns Map(quote.id -> "Client - Location").
  */
+// "Anita " and "Anita" are one client in History (older quotes kept the space).
+const trimIfText = v => (typeof v === 'string' ? v.trim() : v);
+
 export const historyGroupKeys = (activeQuotes = []) => {
   const newestByLineage = new Map();
   activeQuotes.forEach(q => {
@@ -73,7 +77,7 @@ export const historyGroupKeys = (activeQuotes = []) => {
   const keys = new Map();
   activeQuotes.forEach(q => {
     const newest = newestByLineage.get(lineageOf(q)) || q;
-    keys.set(q.id, `${newest.clientName} - ${newest.location}`);
+    keys.set(q.id, `${trimIfText(newest.clientName)} - ${trimIfText(newest.location)}`);
   });
   return keys;
 };

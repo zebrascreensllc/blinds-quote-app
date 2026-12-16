@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { PRICING_DATA } from '../../data/pricingData';
 import { BUSINESS_NAME, SALES_TAX_RATE, DEFAULT_HUB, getPricingSnapshot } from '../../utils/constants';
-import { formatMoney, formatPrice, isRangeOverride, parseUnits, normalizeSizeText, sizeTextProblem, sizeForDisplay } from '../../utils/formatters';
+import { formatMoney, formatPrice, isRangeOverride, parseUnits, normalizeSizeText, sizeTextProblem, sizeForDisplay, taxPercentProblem } from '../../utils/formatters';
 import { quoteNameForVersion } from '../../utils/quoteName';
 import { hasChosenCassette, quoteCassetteLabel, cassetteUpgradePerSqm } from '../../utils/cassette';
-import { isFabricValid, calculateGroupQuote, estimateBlindTypes, estimateOptionTotals, optionGrandTotals, isOptionRoom, computeQuoteFinancials, getBlindTypeFromFabric, autoDetectBlindTypes, getHubTotal, findDiscontinuedFabrics, findClosestFabricMatch } from '../../utils/pricing';
+import { isFabricValid, calculateGroupQuote, estimateBlindTypes, estimateOptionTotals, optionGrandTotals, isOptionRoom, computeQuoteFinancials, getBlindTypeFromFabric, autoDetectBlindTypes, getHubTotal, motorizedWindowsInRoom, findDiscontinuedFabrics, findClosestFabricMatch } from '../../utils/pricing';
 import { isSmallMotor, controlChoice, smallMotorClientCost, smallMotorSupplierCost } from '../../utils/smallMotor';
 import { sanitizeMotorOnlyItems, motorOnlyTotal, motorOnlyLabel, motorOnlySupplierTotal } from '../../utils/motorOnly';
 import { pruneRooms, remapPriceKeys, buildEffectiveRooms, stepMotor } from '../../utils/quoteGroups';
@@ -412,7 +412,7 @@ export default function QuoteDetailScreen({
       }
 
       room.windowGroups.forEach((group, groupIdx) => {
-        const motorizedCount = room.windowGroups.filter(w => w.controlType === 'Motor').length;
+        const motorizedCount = motorizedWindowsInRoom(room);
         const q = calculateGroupQuote(group, fabricNumbers, estimateBlindTypes(room, fabricNumbers, actualBlindType), motorizedCount, storedPricing);
 
         // Safety check for NaN
@@ -1038,6 +1038,8 @@ export default function QuoteDetailScreen({
                     } else if (editingTableField === 'solarCost') {
                       effectiveTableEditValues = { ...tableEditValues, solarCost: parsed };
                     } else if (editingTableField === 'tax') {
+                      const taxProblem = taxPercentProblem(parsed);
+                      if (taxProblem) { alert(`${taxProblem} Nothing was saved.`); return; }
                       effectiveTableEditValues = { ...tableEditValues, taxRate: parsed / 100 };
                     } else if (editingTableField.startsWith('perWindow-') && parsed >= 0) {
                       const key = editingTableField.replace('perWindow-', '');

@@ -207,3 +207,13 @@ export function sizeForDisplay(text) {
   if (rem === 0) return String(whole);
   return whole > 0 ? `${whole} ${reduceFraction(rem, 16)}` : reduceFraction(rem, 16);
 }
+
+// A sales tax rate typed on the quote screen, in percent. "825" (the dot
+// forgotten) used to be saved as 825% tax with no question (2026-12-16).
+// Returns '' when fine, else what to tell the owner.
+export const MAX_TAX_PERCENT = 15;
+export function taxPercentProblem(percent) {
+  if (typeof percent !== 'number' || !Number.isFinite(percent) || percent < 0) return 'Type the tax rate as a percent, e.g. 8.25.';
+  if (percent > MAX_TAX_PERCENT) return `${percent}% tax looks wrong. Type the rate as a percent, e.g. 8.25 (not 825).`;
+  return '';
+}

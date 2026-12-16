@@ -173,6 +173,13 @@ export default function InvoiceDialog({ quote, quotes, uid, grandMin, onClose, k
     }
   }, [isQuoteDoc, quote, discountAmount]);
 
+  // A discount changes the Grand Total, so an advance the owner hasn't typed
+  // follows it (it stayed at half of the total BEFORE the discount, 2026-12-16).
+  useEffect(() => {
+    if (isQuoteDoc || priceMode !== 'keep' || advanceTouched) return;
+    if (typeof calculatedGrandTotal === 'number' && Number.isFinite(calculatedGrandTotal)) setAdvanceText(formatMoney(calculatedGrandTotal / 2));
+  }, [calculatedGrandTotal, priceMode, advanceTouched, isQuoteDoc]);
+
   const onFinalTextChange = (text) => {
     setFinalText(text);
     const value = parseMoneyInput(text);

@@ -2,7 +2,7 @@ import React from 'react';
 import { CONTROL_CHOICES, controlChoice, controlPatch } from '../../utils/smallMotor';
 import { Trash2 } from 'lucide-react';
 import { SALES_TAX_RATE } from '../../utils/constants';
-import { formatPrice, formatMoney, isRangeOverride, formatPriceOverride, filterNumericText, normalizeSizeText, sizeTextProblem } from '../../utils/formatters';
+import { formatPrice, formatMoney, isRangeOverride, formatPriceOverride, filterNumericText, normalizeSizeText, sizeTextProblem, taxPercentProblem } from '../../utils/formatters';
 import { motorStepperInfo, savedGroupQty, hasBadQty } from '../../utils/quoteGroups';
 import { CASSETTE_OPTIONS, quoteCassetteLabel, hasChosenCassette, CASSETTE_UPGRADE_PER_SQM } from '../../utils/cassette';
 import { calculateGroupQuote, getBlindTypeFromFabric, estimateBlindTypes } from '../../utils/pricing';
@@ -814,6 +814,8 @@ export default function CurrentPricingSection({
                           // ✅ FIX #3: Commit whatever percentage was typed NOW
                           const parsed = parseFloat(activeEditText);
                           if (activeEditText !== '' && !isNaN(parsed)) {
+                            const taxProblem = taxPercentProblem(parsed);
+                            if (taxProblem) { alert(taxProblem); return; }
                             setTableEditValues({...tableEditValues, taxRate: parsed / 100});
                           }
                           setEditingTableField(null);
