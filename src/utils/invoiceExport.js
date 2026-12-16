@@ -83,6 +83,8 @@ export function buildInvoiceLineItems(quote, { motorLabels = null } = {}) {
       const groupLabels = (motorLabels && Array.isArray(motorLabels[priceKey])) ? motorLabels[priceKey] : [];
       for (let i = 0; i < quantity; i++) {
         items.push({
+          // Which saved window this row is (perWindowPrices key); not shown.
+          priceKey,
           location: room.name || 'Room',
           // As the client reads sizes ("69 1/2", not the sheet's "69 8/16").
           width: sizeForDisplay(group.width),

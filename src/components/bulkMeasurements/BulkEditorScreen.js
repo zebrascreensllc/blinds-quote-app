@@ -161,6 +161,7 @@ export default function BulkEditorScreen({
   activeSheet,
   onBack,
   generateQuoteFromSheet,
+  saveSheetToQuote,
   syncStatus,
   updateActiveSheet,
   updateRow,
@@ -317,13 +318,31 @@ export default function BulkEditorScreen({
             fresh Quote Create draft from the sheet's own rows (location,
             width/height, fabric, motor, solar) instead of retyping
             everything the client's windows already say. */}
+        {/* One tap from the final measurements to the quote (owner's
+            requests, 2026-12-14/15): saves the sheet as the quote's next
+            version (quoted prices kept) and opens it with an "Old vs new"
+            card, where prices can be changed before the invoice/PDF.
+            App.js shows the old/new total first; Cancel saves nothing. */}
+        {saveSheetToQuote && (
+          <button
+            onClick={() => saveSheetToQuote(activeSheet)}
+            style={{ width: '100%', padding: '12px', marginBottom: '6px', borderRadius: '8px', background: '#0e7490', color: '#fff', border: 'none', fontWeight: 'bold', fontSize: '14px', cursor: 'pointer' }}
+          >
+            💾 Save Sheet to Quote (new version)
+          </button>
+        )}
+        {saveSheetToQuote && (
+          <p style={{ color: '#888', fontSize: '12px', margin: '0 0 10px' }}>
+            Makes the quote's next version with these sizes and fabric (quoted prices kept). Then you see old vs new prices, can change them, and make the invoice or PDF.
+          </p>
+        )}
         <button
           // The confirm is shown by generateQuoteFromSheet (App.js): it knows
           // whether this sheet came from a quote and words it accordingly.
           onClick={() => generateQuoteFromSheet(activeSheet)}
           style={{ width: '100%', padding: '12px', marginBottom: '20px', borderRadius: '8px', background: '#4f46e5', color: '#fff', border: 'none', fontWeight: 'bold', fontSize: '13px', cursor: 'pointer' }}
         >
-          📝 Generate Quote from this Sheet
+          📝 Generate Quote from this Sheet (review first)
         </button>
 
         {/* 1. Windows - width/height, mount + side (one compact row), comment. A stacked card per window
