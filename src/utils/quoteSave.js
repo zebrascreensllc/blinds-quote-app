@@ -17,6 +17,14 @@ import { pruneRooms, remapPriceKeysMulti, isBlankGroup, quoteRoomProblems, norma
 import { sanitizeMotorOnlyItems } from './motorOnly';
 import { PRICING_DATA } from '../data/pricingData';
 
+// Other Expenses is a charge, never a credit: a "-75" typed in the form used to
+// be saved and quietly LOWER the Grand Total, while the invoice hid the line
+// (it only prints amounts above 0), so its numbers didn't add up (2026-12-16).
+export const cleanOtherExpenses = (amount) => {
+  const n = typeof amount === 'number' ? amount : parseFloat(amount);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+
 // Older quotes saved before the hub field get the default hub.
 export const sanitizeHub = (hub) => (hub && typeof hub === 'object'
   ? { included: !!hub.included, quantity: parseInt(hub.quantity) || 1, price: typeof hub.price === 'number' ? hub.price : DEFAULT_HUB.price }
@@ -86,8 +94,13 @@ export function prepareQuoteSave(formData, editingQuote) {
  * The quote document to save. prepared = prepareQuoteSave's result.
  * options: { clearStaleRanges, id, now (ISO string), pricingSnapshot }
  */
-export function buildQuoteData(formData, editingQuote, quotes, prepared, options = {}) {
+export function buildQuoteData(rawFormData, editingQuote, quotes, prepared, options = {}) {
   const { clearStaleRanges = false } = options;
+  // The phone's keyboard often adds a space after a picked word ("Anita "):
+  // that saved a different client name, so the next quote for "Anita" started
+  // again at v1 and History showed two clients (2026-12-16). Trim them.
+  const trimText = v => (typeof v === 'string' ? v.trim() : v);
+  const formData = { ...rawFormData, clientName: trimText(rawFormData.clientName), clientPhone: trimText(rawFormData.clientPhone), location: trimText(rawFormData.location) };
   const now = options.now || new Date().toISOString();
   const id = options.id || `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   const pricingSnapshot = options.pricingSnapshot || getPricingSnapshot();
@@ -131,7 +144,7 @@ export function buildQuoteData(formData, editingQuote, quotes, prepared, options
           Object.entries(prepared.savedPricesRemapped || {}).filter(([k]) => !(clearStaleRanges && staleRangeKeys.includes(k)))
         )
       } : {}),
-      otherExpenses: { amount: otherExpensesAmount || 0, label: (otherExpensesLabel || '').trim() || undefined }
+      otherExpenses: { amount: cleanOtherExpenses(otherExpensesAmount), label: (otherExpensesLabel || '').trim() || undefined }
     }
   };
   return { quoteData, quoteNamePrefix, newVersion };

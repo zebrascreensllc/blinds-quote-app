@@ -186,7 +186,9 @@ export function stepMotor(room, group, direction, pending, getOverride, newKeySu
   // + on a Small motor card adds a Small motor, + anywhere else a regular one.
   // It only joins a part with that same motor, so no price changes by accident.
   const addSize = toMotor && isSmallMotor(group) ? SMALL_MOTOR : '';
-  const dst = toMotor ? dstPool.find(g => (isSmallMotor(g) ? SMALL_MOTOR : '') === addSize) : dstPool[0];
+  // "-" makes a window Manual, so it only joins a Manual part - never a
+  // Cordless one (that would quietly make it a pricier cordless blind).
+  const dst = toMotor ? dstPool.find(g => (isSmallMotor(g) ? SMALL_MOTOR : '') === addSize) : dstPool.find(g => (g.controlType || 'Manual') === 'Manual');
   const toType = toMotor ? 'Motor' : 'Manual';
 
   const groupEdits = { ...(pending.groupEdits || {}) };

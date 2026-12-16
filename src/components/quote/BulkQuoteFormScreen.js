@@ -696,7 +696,7 @@ export default function BulkQuoteFormScreen({ formData, setFormData, generateQuo
                 type="number"
                 min="0"
                 value={formData.otherExpensesAmount || 0}
-                onChange={(e) => setFormData({ ...formData, otherExpensesAmount: e.target.value === '' ? 0 : (parseFloat(e.target.value) || 0) })}
+                onChange={(e) => setFormData({ ...formData, otherExpensesAmount: e.target.value === '' ? 0 : Math.max(0, parseFloat(e.target.value) || 0) })}
                 style={inputStyle}
               />
             </div>

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { ArrowLeft, TrendingUp } from 'lucide-react';
 import { PRICING_DATA } from '../../data/pricingData';
-import { calculateGroupQuote, getBlindTypeFromFabric, getHubTotal, estimateBlindTypes } from '../../utils/pricing';
+import { calculateGroupQuote, getBlindTypeFromFabric, getHubTotal, estimateBlindTypes, motorizedWindowsInRoom } from '../../utils/pricing';
 import { isRangeOverride } from '../../utils/formatters';
 import { subscribeToAnalysisEntries } from '../../services/analysisSync';
 import { isSmallMotor, smallMotorClientCost } from '../../utils/smallMotor';
@@ -93,7 +93,7 @@ export default function StatisticsScreen({ quotes, setCurrentView, uid }) {
     const dashSolarCostDelta = dashEffectiveSolarCost - dashDefaultSolarCost;
     quote.rooms.forEach(room => {
       const fabricNumbers = room.fabricInput.split(',').map(f => f.trim()).filter(f => f);
-      const motorizedCount = room.windowGroups.filter(w => w.controlType === 'Motor').length;
+      const motorizedCount = motorizedWindowsInRoom(room);
 
       // Determine blind type from ACTUAL FABRICS entered
       let actualBlindType = (room.blindTypes || ['Roller'])[0];

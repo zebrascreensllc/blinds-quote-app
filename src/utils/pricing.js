@@ -434,6 +434,15 @@ export const autoDetectBlindTypes = (fabricInput, fabricData = null) => {
 // isn't included on this quote. A price of exactly 0 means "complimentary"
 // (included but not charged) - callers that display this should check for
 // that explicitly rather than just hiding a $0 row.
+// How many motorized WINDOWS a room has (a group of 3 counts 3). One remote
+// per room is shared by them. This used to count window GROUPS, so a room with
+// one group of 6 motorized windows was costed 6 remotes in the internal
+// profit figures (Pricing Comparison, Statistics, Order Analysis) - 2026-12-16.
+// Client prices never used it (they exclude motor/remote).
+export const motorizedWindowsInRoom = (room) => (room?.windowGroups || [])
+  .filter(w => w.controlType === 'Motor')
+  .reduce((n, w) => n + (parseInt(w.quantity) || 1), 0);
+
 export const getHubTotal = (quote) => {
   const hub = quote?.hub;
   if (!hub || !hub.included) return 0;
@@ -462,7 +471,7 @@ export const computeQuoteFinancials = (quote) => {
       }
     }
 
-    const motorizedCount = room.windowGroups.filter(w => w.controlType === 'Motor').length;
+    const motorizedCount = motorizedWindowsInRoom(room);
 
     room.windowGroups.forEach((group, groupIdx) => {
       const qty = parseInt(group.quantity) || 0;
@@ -604,7 +613,7 @@ export const estimateOptionTotals = (rooms, getOverride, storedPricing) => {
       const detected = getBlindTypeFromFabric(fabricNum, fabricData);
       if (detected) { actualBlindType = detected; break; }
     }
-    const motorizedCount = room.windowGroups.filter(w => w.controlType === 'Motor').length;
+    const motorizedCount = motorizedWindowsInRoom(room);
     const roomIsOption = isOptionRoom(room);
 
     room.windowGroups.forEach((group, groupIdx) => {
