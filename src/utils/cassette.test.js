@@ -21,7 +21,8 @@ import { generatePriceBreakdownExcel } from './priceBreakdownExport';
 import ExcelJS from 'exceljs';
 
 const V3_WHITE = 'Fabric Wrapped (V3) - White and Type C Fabric wrapped';
-const NEW = getPricingSnapshot();
+// Cent rounding off here: these checks compare exact cost differences.
+const NEW = { ...getPricingSnapshot(), ROUND_WINDOW_PRICE_CENTS: false };
 const { CASSETTE_UPGRADE_PER_SQM: _r, CHARGE_AUTO_S3_CASSETTE: _c, ...OLD } = NEW; // a quote saved before cassette pricing
 const G = (o = {}) => ({ id: 1, quantity: '1', width: '40', height: '60', controlType: 'Manual', solar: false, mount: 'Inside', surchargeOverride: null, ...o });
 const price = (g, pricing, fabric = ['82086K']) => calculateGroupQuote(g, fabric, 'Zebra', 0, pricing).minQuote;

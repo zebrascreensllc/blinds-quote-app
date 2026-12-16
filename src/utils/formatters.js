@@ -105,6 +105,14 @@ export const formatMoney = (num) => {
 export const isRangeOverride = (v) => v !== null && typeof v === 'object' && typeof v.min === 'number' && typeof v.max === 'number';
 
 // Formats either a plain number or a range override for display, including the "$" sign.
+// Thousands commas for what the CLIENT reads ($1,603.06, $1,500-$1,650):
+// invoice / quote PDF and Word, and the Copy text. Same rounding as
+// formatMoney / formatPrice. Never use these to fill a text box - a typed
+// "1,603.06" would not read back as a number.
+// (Every digit run gets commas: cents are only ever 2 digits, so never touched.)
+const withCommas = (text) => String(text).replace(/\d+/g, (d) => d.replace(/\B(?=(\d{3})+(?!\d))/g, ','));
+export const formatMoneyText = (num) => withCommas(formatMoney(num));
+export const formatPriceText = (min, max) => withCommas(formatPrice(min, max));
 export const formatPriceOverride = (v) => isRangeOverride(v) ? formatPrice(v.min, v.max) : `$${formatMoney(v)}`;
 
 // Filters raw text input down to valid decimal number text as the user types

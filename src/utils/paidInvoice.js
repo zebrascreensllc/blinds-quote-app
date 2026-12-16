@@ -6,7 +6,8 @@
 // Everything here is plain data so both the PDF and the Word file print
 // exactly the same thing (they both read buildInvoiceModel).
 
-import { formatMoney } from './formatters';
+// Thousands commas, like the rest of the client invoice.
+import { formatMoneyText as formatMoney } from './formatters';
 
 export const PAID_GREEN = '15803D';
 

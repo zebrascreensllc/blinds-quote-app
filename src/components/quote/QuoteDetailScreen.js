@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import { PRICING_DATA } from '../../data/pricingData';
 import { BUSINESS_NAME, SALES_TAX_RATE, DEFAULT_HUB, getPricingSnapshot } from '../../utils/constants';
-import { formatMoney, formatPrice, isRangeOverride, parseUnits, normalizeSizeText, sizeTextProblem, sizeForDisplay, taxPercentProblem } from '../../utils/formatters';
+import { formatMoneyText, formatPrice, formatPriceText, isRangeOverride, parseUnits, normalizeSizeText, sizeTextProblem, sizeForDisplay, taxPercentProblem } from '../../utils/formatters';
 import { quoteNameForVersion } from '../../utils/quoteName';
 import { hasChosenCassette, quoteCassetteLabel, cassetteUpgradePerSqm } from '../../utils/cassette';
 import { isFabricValid, calculateGroupQuote, estimateBlindTypes, estimateOptionTotals, optionGrandTotals, isOptionRoom, computeQuoteFinancials, getBlindTypeFromFabric, autoDetectBlindTypes, getHubTotal, motorizedWindowsInRoom, findDiscontinuedFabrics, findClosestFabricMatch } from '../../utils/pricing';
-import { isSmallMotor, controlChoice, smallMotorClientCost, smallMotorSupplierCost } from '../../utils/smallMotor';
-import { sanitizeMotorOnlyItems, motorOnlyTotal, motorOnlyLabel, motorOnlySupplierTotal } from '../../utils/motorOnly';
+import { isSmallMotor, clientControlLabel, smallMotorClientCost, smallMotorSupplierCost, SMALL_MOTOR_INVOICE_LABEL } from '../../utils/smallMotor';
+import { sanitizeMotorOnlyItems, motorOnlyTotal, motorOnlyClientLabel, motorOnlySupplierTotal } from '../../utils/motorOnly';
 import { pruneRooms, remapPriceKeys, buildEffectiveRooms, stepMotor } from '../../utils/quoteGroups';
 import { nextVersionInLineage } from '../../utils/quoteLineage';
 import { hasPendingTableEdits, UNSAVED_LEAVE_MESSAGE } from '../../utils/pendingEdits';
@@ -556,7 +556,7 @@ export default function QuoteDetailScreen({
       }
       // Complete snapshot (never a bare {flag}): constants from this quote's own
       // snapshot win, defaults fill any gap in a very old quote.
-      const upgradedPricing = { ...getPricingSnapshot(), ...(selectedQuote.pricing || {}), ESTIMATE_BY_BLIND_TYPE: true, CHARGE_AUTO_S3_CASSETTE: selectedQuote.pricing?.CHARGE_AUTO_S3_CASSETTE === true };
+      const upgradedPricing = { ...getPricingSnapshot(), ...(selectedQuote.pricing || {}), ESTIMATE_BY_BLIND_TYPE: true, CHARGE_AUTO_S3_CASSETTE: selectedQuote.pricing?.CHARGE_AUTO_S3_CASSETTE === true, ROUND_WINDOW_PRICE_CENTS: selectedQuote.pricing?.ROUND_WINDOW_PRICE_CENTS === true };
       const before = computeQuoteFinancials(selectedQuote);
       const after = computeQuoteFinancials({ ...selectedQuote, pricing: upgradedPricing });
       const sameNow = Math.abs(before.revenueSubtotal - after.revenueSubtotal) < 0.005 && Math.abs(before.revenueSubtotalMax - after.revenueSubtotalMax) < 0.005;
@@ -650,7 +650,7 @@ export default function QuoteDetailScreen({
         room.windowGroups.forEach(group => {
           const qty = parseInt(group.quantity) || 1;
           totalWindows += qty;
-          const controlLabel = controlChoice(group) + (group.solar ? `+Solar${typeof group.solar === 'string' ? ` (${group.solar})` : ''}` : '');
+          const controlLabel = clientControlLabel(group) + (group.solar ? `+Solar${typeof group.solar === 'string' ? ` (${group.solar})` : ''}` : '');
           // Written the usual way for the client ("69 1/2", not a sheet's "69 8/16").
           const size = `${sizeForDisplay(group.width)}x${sizeForDisplay(group.height)}`;
           // Cassette when one was chosen, or when the standard one costs extra
@@ -665,16 +665,13 @@ export default function QuoteDetailScreen({
       const moItems = sanitizeMotorOnlyItems(effectiveMotorOnlyItems);
       if (moItems.length > 0) {
         text += `\nMOTORS ONLY (no blinds):\n`;
-        moItems.forEach(it => { text += `${motorOnlyLabel(it.kind)}${it.location ? ` - ${it.location}` : ''}: ${it.quantity} x $${formatMoney(it.price)} = $${formatMoney(it.quantity * it.price)}\n`; });
+        moItems.forEach(it => { text += `${motorOnlyClientLabel(it.kind)}${it.location ? ` - ${it.location}` : ''}: ${it.quantity} x $${formatMoneyText(it.price)} = $${formatMoneyText(it.quantity * it.price)}\n`; });
       }
       text += `\n`;
 
       // Format price - show single if min === max
-      const formatTextPrice = (min, max) => {
-        const minR = Math.round(min);
-        const maxR = Math.round(max);
-        return minR === maxR ? `$${minR}` : `$${minR}-$${maxR}`;
-      };
+      // (With thousands commas, like the invoice: $1,500-$1,650.)
+      const formatTextPrice = (min, max) => formatPriceText(min, max);
 
       if (effectiveRooms.length > 0) text += `OVERALL QUOTE: ${formatTextPrice(totalMin, totalMax)}\n`;
       // ✅ FIX: Motor/Solar cost totals were shown on screen but never made it
@@ -682,27 +679,29 @@ export default function QuoteDetailScreen({
       // Grand Total's components - same class of bug as the on-screen totals
       // once had before motorGrandTotal/solarGrandTotal became the single
       // source of truth. Reuse those same values here.
+      // Same words as the invoice; one given free (price $0) says "Included".
+      const extraCost = (total) => (Math.abs(total) < 0.005 ? 'Included' : `$${formatMoneyText(total)}`);
       if (motorCount > 0) {
-        text += `Motor ${motorCount} cost total: $${formatMoney(motorGrandTotal)}\n`;
+        text += `Smart motor ${motorCount} cost total: ${extraCost(motorGrandTotal)}\n`;
       }
       if (smallMotorCount > 0) {
-        text += `Small motor ${smallMotorCount} cost total: $${formatMoney(smallMotorGrandTotal)}\n`;
+        text += `${SMALL_MOTOR_INVOICE_LABEL} ${smallMotorCount} cost total: ${extraCost(smallMotorGrandTotal)}\n`;
       }
       if (solarCount > 0) {
-        text += `Solar ${solarCount} cost total: $${formatMoney(solarGrandTotal)}\n`;
+        text += `Solar ${solarCount} cost total: ${extraCost(solarGrandTotal)}\n`;
       }
       if (motorOnlyGrandTotal > 0) {
-        text += `Motors only total: $${formatMoney(motorOnlyGrandTotal)}\n`;
+        text += `Motors only total: $${formatMoneyText(motorOnlyGrandTotal)}\n`;
       }
       if (hubTotal > 0 || effectiveHub.included) {
-        text += `Hub${effectiveHub.quantity > 1 ? ` (${effectiveHub.quantity})` : ''}: ${hubTotal === 0 ? 'Complimentary' : `$${formatMoney(hubTotal)}`}\n`;
+        text += `Hub${effectiveHub.quantity > 1 ? ` (${effectiveHub.quantity})` : ''}: ${hubTotal === 0 ? 'Complimentary' : `$${formatMoneyText(hubTotal)}`}\n`;
       }
       if (motorCount > 0 || smallMotorCount > 0 || solarCount > 0 || effectiveHub.included || motorOnlyGrandTotal > 0) {
         text += `Subtotal (before tax): ${formatTextPrice(subtotalMin, subtotalMax)}\n`;
       }
-      text += `Sales Tax (${formatMoney(taxRate * 100)}%): ${formatTextPrice(taxMin, taxMax)}\n`;
+      text += `Sales Tax (${formatMoneyText(taxRate * 100)}%): ${formatTextPrice(taxMin, taxMax)}\n`;
       if (effectiveOtherExpenses > 0) {
-        text += `${effectiveOtherExpensesLabel}: $${formatMoney(effectiveOtherExpenses)}\n`;
+        text += `${effectiveOtherExpensesLabel}: $${formatMoneyText(effectiveOtherExpenses)}\n`;
       }
       text += `GRAND TOTAL: ${formatTextPrice(grandMin, grandMax)}`;
       if (optionGrand) {
