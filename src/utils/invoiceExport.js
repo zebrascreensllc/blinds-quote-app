@@ -375,8 +375,14 @@ function invoiceCellText(key, it, idx, isQuote = false) {
  * "Discount" (or "Price adjustment" if the agreed price is higher) line
  * makes it add up exactly to finalPrice.
  */
-export function buildInvoiceModel(quote, { advanceAmount = 0, discountAmount = 0, columns, finalPrice = null, motorLabels = null, docType = 'invoice', paid = null } = {}) {
+export function buildInvoiceModel(quote, { advanceAmount = 0, discountAmount = 0, columns, finalPrice = null, motorLabels = null, docType = 'invoice', paid = null, invoiceNumber = null } = {}) {
   if (docType === 'quote') return buildQuoteDocModel(quote, { discountAmount, columns, motorLabels });
+  // The job's saved invoice number (utils/invoiceNumber.js), so every
+  // invoice for one job prints the same number. Without it: the old
+  // made-today number, unchanged.
+  const fixedNumber = typeof invoiceNumber === 'string' ? invoiceNumber.trim() : '';
+  // (Shadows the module's withPaid inside this function only.)
+  const withPaid = (model, info) => withPaidAndNumber(model, info, fixedNumber);
   // paid = { date: 'YYYY-MM-DD' } for a "Paid in full" final
   // invoice (utils/paidInvoice.js). Only the payment lines change.
   const paidInfo = normalizePaidInfo(paid);
@@ -446,6 +452,12 @@ export function buildInvoiceModel(quote, { advanceAmount = 0, discountAmount = 0
 function withPaid(model, paidInfo) {
   if (!paidInfo) return { ...model, paid: null, paidHeaderLines: [] };
   return { ...model, paid: paidInfo, paidHeaderLines: paidHeaderLines(paidInfo), notes: [...model.notes, PAID_THANK_YOU] };
+}
+
+// withPaid + the job's saved invoice number ('' = keep the made-today one).
+function withPaidAndNumber(model, paidInfo, fixedNumber) {
+  const out = withPaid(model, paidInfo);
+  return fixedNumber ? { ...out, invoiceNumber: fixedNumber } : out;
 }
 
 /**
