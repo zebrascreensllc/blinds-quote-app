@@ -5,6 +5,7 @@ import { generateInvoicePdf } from '../../utils/invoicePdf';
 import { invoiceMotorLabels } from '../../utils/invoiceMotorTypes';
 import { subscribeToBulkSheets } from '../../services/bulkMeasurementSync';
 import { paidDateText, todayIso } from '../../utils/paidInvoice';
+import { planInvoiceNumber } from '../../utils/invoiceNumber';
 
 // "Create Invoice" options, shown as one sheet instead of a chain of
 // pop-up prompts: which columns go in the item table, the advance payment,
@@ -88,7 +89,7 @@ function quoteWindowCount(quote) {
   return (quote.rooms || []).reduce((n, r) => n + (r.windowGroups || []).reduce((m, g) => m + (parseInt(g.quantity) || 1), 0), 0);
 }
 
-export default function InvoiceDialog({ quote, quotes, uid, grandMin, onClose, kind = 'invoice' }) {
+export default function InvoiceDialog({ quote, quotes, uid, grandMin, onClose, kind = 'invoice', onSaveInvoiceNumber = null }) {
   const isQuoteDoc = kind === 'quote';
   const columnsKey = isQuoteDoc ? QUOTE_COLUMNS_STORAGE_KEY : COLUMNS_STORAGE_KEY;
   // Measurement sheets (read only), for the motor/chain type of each window:
@@ -134,6 +135,23 @@ export default function InvoiceDialog({ quote, quotes, uid, grandMin, onClose, k
   // says PAID IN FULL and ends with Balance Due $0.00.
   const [paidMode, setPaidMode] = useState(false);
   const [paidDate, setPaidDate] = useState(() => todayIso());
+  // One fixed invoice number per job (utils/invoiceNumber.js). sameClient:
+  // the owner's answer when an earlier client has the same name/phone;
+  // typedNumber: an earlier number typed by hand (null = not typing one);
+  // savedHere: the record this sheet just saved (the quote passed in is a
+  // copy and the list may take a moment to show it).
+  const [sameClient, setSameClient] = useState(undefined);
+  const [typedNumber, setTypedNumber] = useState(null);
+  const [savedHere, setSavedHere] = useState(null);
+  const numberPlan = useMemo(() => {
+    if (isQuoteDoc) return null;
+    try {
+      return planInvoiceNumber(savedHere ? { ...quote, invoiceNo: savedHere } : quote, quotes, { sameClient, typed: typedNumber === null ? undefined : typedNumber });
+    } catch (e) {
+      console.error('Could not work out the invoice number:', e);
+      return null;
+    }
+  }, [isQuoteDoc, quote, quotes, sameClient, typedNumber, savedHere]);
 
   const toggleColumn = (key) => {
     setColumns(prev => (prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]));
@@ -209,6 +227,7 @@ export default function InvoiceDialog({ quote, quotes, uid, grandMin, onClose, k
   else if (discountTooBig) problem = discountTooBigText;
   else if (advanceAmount > (changingPrice ? finalPrice : calculatedGrandTotal) + 0.005) problem = 'Advance Payment is more than the Grand Total.';
   else if (paidMode && !paidDateText(paidDate)) problem = 'Pick the date the client paid.';
+  else if (numberPlan && numberPlan.problem) problem = numberPlan.problem;
 
   const [downloaded, setDownloaded] = useState({});
   // A created file waiting for a tap on "Send", used when the phone won't
@@ -239,13 +258,29 @@ export default function InvoiceDialog({ quote, quotes, uid, grandMin, onClose, k
     saveColumns(ordered, columnsKey);
     const motorLabels = motorInfo ? motorInfo.labels : null;
     const paid = !isQuoteDoc && paidMode ? { date: paidDate } : null;
+    // The job's invoice number: the saved one, or the new one, saved on the
+    // job while the file is made (Firestore keeps it on the phone at once,
+    // so this also works with no signal).
+    const invoiceNumber = numberPlan && numberPlan.number ? numberPlan.number : null;
+    const toSave = numberPlan && !numberPlan.saved && numberPlan.record && onSaveInvoiceNumber ? numberPlan.record : null;
     const options = isQuoteDoc
       ? { docType: 'quote', discountAmount, columns: ordered, motorLabels }
       : changingPrice
-      ? { advanceAmount, discountAmount: 0, finalPrice, columns: ordered, motorLabels, paid }
-      : { advanceAmount, discountAmount, columns: ordered, motorLabels, paid };
+      ? { advanceAmount, discountAmount: 0, finalPrice, columns: ordered, motorLabels, paid, invoiceNumber }
+      : { advanceAmount, discountAmount, columns: ordered, motorLabels, paid, invoiceNumber };
     try {
+      const saving = toSave ? Promise.resolve(onSaveInvoiceNumber(toSave)).catch(err => ({ success: false, errors: [{ message: err?.message || String(err) }] })) : null;
       const blob = format === 'pdf' ? await generateInvoicePdf(quote, options) : await generateInvoiceDocx(quote, options);
+      if (saving) {
+        const result = await saving;
+        if (!result || !result.success) {
+          // Don't hand out a number the job doesn't remember.
+          alert('❌ Could not save the invoice number for this job, so the invoice was not created. Check your connection and try again.');
+          return;
+        }
+        setSavedHere(toSave);
+        setTypedNumber(null);
+      }
       const fileName = invoiceFileName(quote, format, paid ? 'paid' : kind);
       const file = invoiceFile(blob, fileName, format);
       if (canShareFile(file)) {
@@ -418,6 +453,55 @@ export default function InvoiceDialog({ quote, quotes, uid, grandMin, onClose, k
         <div style={{ fontSize: '12px', color: '#888', marginBottom: '16px' }}>{paidMode
           ? 'Shown as "Advance Payment (received)" and "Final Payment (received)". Enter 0 if the client paid everything at once. Balance Due prints as $0.'
           : 'Starts at half of the Grand Total - change it if different.'}</div>
+
+        {numberPlan && (
+          <div style={{ marginBottom: '16px' }}>
+            <span style={labelStyle}>Invoice #</span>
+            {numberPlan.saved ? (
+              <div style={{ fontSize: '14px' }}>
+                <strong data-testid="invoice-number">{numberPlan.number}</strong>
+                <div style={{ fontSize: '12px', color: '#888', marginTop: '4px' }}>This job's invoice number - every invoice for it uses the same one.</div>
+              </div>
+            ) : typedNumber !== null ? (
+              <>
+                <input id="invoice-number-typed" type="text" aria-label="Earlier invoice number" value={typedNumber} onChange={(e) => setTypedNumber(e.target.value)} placeholder="e.g. INV-20261210-AB12C" style={{ ...inputStyle, marginBottom: '4px' }} />
+                <div style={{ fontSize: '12px', color: '#888', marginBottom: '6px' }}>Type it exactly as on the invoice you already sent. It is saved for this job, so later invoices use it too.</div>
+                <button type="button" onClick={() => setTypedNumber(null)} style={{ background: 'none', border: 'none', color: '#38bdf8', fontSize: '13px', padding: '6px 0', cursor: 'pointer' }}>Use the new number instead</button>
+              </>
+            ) : (
+              <>
+                {numberPlan.candidates.length > 0 && (
+                  <div style={{ marginBottom: '8px' }}>
+                    <div style={{ fontSize: '13px', color: '#ccc', marginBottom: '6px' }}>Is this the same client as an earlier job?</div>
+                    <div style={{ display: 'grid', gap: '8px' }}>
+                      {[...numberPlan.candidates.map(c => ({ value: c.client, label: `Same client: ${c.name || 'no name'}${c.location ? `, ${c.location}` : ''} (client ${c.client})` })), { value: 'new', label: 'No, a new client' }].map(opt => {
+                        const on = sameClient === opt.value;
+                        return (
+                          <button
+                            key={String(opt.value)}
+                            type="button"
+                            onClick={() => setSameClient(opt.value)}
+                            aria-pressed={on}
+                            style={{ padding: '12px 10px', borderRadius: '8px', border: `1px solid ${on ? '#0e7490' : '#444'}`, background: on ? '#0e749033' : '#1f1f1f', color: '#fff', fontSize: '14px', fontWeight: on ? 'bold' : 'normal', minHeight: '44px', cursor: 'pointer', textAlign: 'left' }}
+                          >
+                            {on ? '● ' : '○ '}{opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+                {numberPlan.number && (
+                  <div style={{ fontSize: '14px' }}>
+                    <strong data-testid="invoice-number">{numberPlan.number}</strong>
+                    <div style={{ fontSize: '12px', color: '#888', marginTop: '4px' }}>New number for this job. It is saved when you create the file, and every later invoice for this job (Paid in full too) uses it.</div>
+                  </div>
+                )}
+                <button type="button" onClick={() => setTypedNumber('')} style={{ background: 'none', border: 'none', color: '#38bdf8', fontSize: '13px', padding: '6px 0', cursor: 'pointer', textAlign: 'left' }}>Already sent this job an invoice? Type its number</button>
+              </>
+            )}
+          </div>
+        )}
         </>)}
 
         {problem && <div style={{ color: '#f87171', fontSize: '13px', marginBottom: '12px' }}>{problem}</div>}

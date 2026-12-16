@@ -594,7 +594,11 @@ export default function QuoteDetailScreen({
       if (isSavingVersion) return; // shares the save guard with Save All Changes
       const undo = !!selectedQuote.orderedAt;
       if (undo && !window.confirm('Mark this quote as NOT ordered?')) return;
-      const updated = { ...selectedQuote, orderedAt: undo ? null : new Date().toISOString() };
+      // From the saved copy in the list, not the screen's copy: the screen's
+      // copy can be missing a field saved since it opened (e.g. the job's
+      // invoice number), and writing it back would erase that field.
+      const base = quotes.find(q => q.id === selectedQuote.id) || selectedQuote;
+      const updated = { ...base, orderedAt: undo ? null : new Date().toISOString() };
       setIsSavingVersion(true);
       try {
         const result = await updateQuotes(quotes.map(q => (q.id === selectedQuote.id ? updated : q)));
@@ -1175,6 +1179,7 @@ export default function QuoteDetailScreen({
             uid={uid}
             hasUnsavedChanges={hasUnsavedChanges}
             confirmLeave={confirmLeave}
+            updateQuotes={updateQuotes}
           />
         </div>
       </div>

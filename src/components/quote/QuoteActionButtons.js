@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Copy, Check, Edit2, Trash2, Share2, Files, Archive } from 'lucide-react';
 import { buildInvoiceLineItems } from '../../utils/invoiceExport';
 import InvoiceDialog from './InvoiceDialog';
+import { quotesWithInvoiceNumber, cleanRecord } from '../../utils/invoiceNumber';
 import { isOptionRoom } from '../../utils/pricing';
 import { expandQuoteIntoRows } from '../../utils/measurementUtils';
 import { sheetToExcelBuffer } from '../../utils/xlsxExport';
@@ -28,6 +29,8 @@ export default function QuoteActionButtons({
   quotes,
   uid,
   hasUnsavedChanges = false,
+  // Saves the job's invoice number on its quotes (App.js updateQuotes).
+  updateQuotes = null,
   // Asks before an action that leaves this screen and would drop unsaved
   // changes; returns true to go ahead.
   confirmLeave = () => true
@@ -43,6 +46,18 @@ export default function QuoteActionButtons({
     return true;
   };
   const [showInvoiceDialog, setShowInvoiceDialog] = useState(false);
+  // The job's invoice number goes on EVERY version of the job, so deleting
+  // one version forever can't lose it. The open quote is a copy, so it gets
+  // the number too (Save All Changes copies it into the next version).
+  const saveInvoiceNumber = async (record) => {
+    if (!updateQuotes) return { success: false, errors: [{ message: 'Saving is not available here' }] };
+    const result = await updateQuotes(current => quotesWithInvoiceNumber(selectedQuote, current, record));
+    if (result && result.success) {
+      const clean = cleanRecord(record);
+      setSelectedQuote(prev => (prev && prev.id === selectedQuote.id && !cleanRecord(prev.invoiceNo) ? { ...prev, invoiceNo: clean } : prev));
+    }
+    return result;
+  };
   // Client QUOTE as PDF/Word (owner's request, 2026-11-24): the same sheet
   // as Create Invoice in kind="quote" mode.
   const [showQuoteDocDialog, setShowQuoteDocDialog] = useState(false);
@@ -70,7 +85,7 @@ export default function QuoteActionButtons({
   return (
     <>
       {showInvoiceDialog && (
-        <InvoiceDialog quote={selectedQuote} quotes={quotes} uid={uid} grandMin={grandMin} onClose={() => setShowInvoiceDialog(false)} />
+        <InvoiceDialog quote={selectedQuote} quotes={quotes} uid={uid} grandMin={grandMin} onClose={() => setShowInvoiceDialog(false)} onSaveInvoiceNumber={saveInvoiceNumber} />
       )}
       {showQuoteDocDialog && (
         <InvoiceDialog kind="quote" quote={selectedQuote} quotes={quotes} uid={uid} grandMin={grandMin} onClose={() => setShowQuoteDocDialog(false)} />
