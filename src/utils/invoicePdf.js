@@ -1,6 +1,6 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { buildInvoiceModel, loadLogoBytes } from './invoiceExport';
+import { buildInvoiceModel, logoBytesOrNull } from './invoiceExport';
 import { PAID_GREEN } from './paidInvoice';
 import { INVOICE_BUSINESS, TERMS_AND_CONDITIONS, WARRANTY_SUMMARY, WARRANTY_SECTIONS } from './invoiceContent';
 
@@ -49,6 +49,12 @@ export function buildInvoicePdf(quote, options = {}, logoBytes) {
   let y = PAGE_MARGIN;
   if (logoBytes) {
     doc.addImage(new Uint8Array(logoBytes), 'PNG', PAGE_MARGIN, y, LOGO_WIDTH, LOGO_HEIGHT, 'zebra-logo');
+  } else {
+    // No logo on this phone yet and no signal: the business name instead.
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(18);
+    doc.setTextColor(0, 0, 0);
+    doc.text(INVOICE_BUSINESS.name, PAGE_MARGIN, y + 28);
   }
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
@@ -273,7 +279,7 @@ export function buildInvoicePdf(quote, options = {}, logoBytes) {
  * options: { advanceAmount, discountAmount, columns }.
  */
 export async function generateInvoicePdf(quote, options = {}) {
-  const logoBytes = await loadLogoBytes();
+  const logoBytes = await logoBytesOrNull();
   const doc = buildInvoicePdf(quote, options, logoBytes);
   return doc.output('blob');
 }

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { loadLogoBytes } from './utils/invoiceExport';
 
 import { PRICING_DATA } from './data/pricingData';
 import { DEFAULT_HUB } from './utils/constants';
@@ -127,6 +128,10 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
       room.windowGroups?.some(g => (g.quantity && String(g.quantity).trim()) || g.width?.trim() || g.height?.trim())
     );
   };
+
+  // Keep a copy of the invoice logo on the phone while there's signal, so an
+  // invoice or quote file can be made later at a client's house with none.
+  useEffect(() => { loadLogoBytes().catch(() => {}); }, []);
 
   // Restore-on-load - runs once when uid becomes available (app open/login),
   // not on every render, so this can't re-prompt mid-session.

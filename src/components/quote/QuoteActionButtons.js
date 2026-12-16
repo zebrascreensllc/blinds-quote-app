@@ -6,6 +6,7 @@ import { quotesWithInvoiceNumber, cleanRecord } from '../../utils/invoiceNumber'
 import { isOptionRoom } from '../../utils/pricing';
 import { expandQuoteIntoRows } from '../../utils/measurementUtils';
 import { sheetToExcelBuffer } from '../../utils/xlsxExport';
+import { hasBadQty } from '../../utils/quoteGroups';
 
 // Extracted from QuoteDetailScreen.js (part of the same size-driven split
 // that pulled out CurrentPricingSection.js/PricingDetailsSection.js) - close
@@ -45,6 +46,16 @@ export default function QuoteActionButtons({
     alert(`You have unsaved changes on this quote. Tap "Save All Changes" first, then make the ${fileName}, so it shows the same prices as the screen.`);
     return true;
   };
+  // An older quote can have a motor/solar window with a blank or 0 quantity
+  // (marked "⚠️ fix" on screen). The screen charges no motor/solar for it but
+  // the invoice charged one, so the two Grand Totals differed (2026-12-16).
+  // Ask for the quantity first instead of guessing which one is right.
+  const stopIfBadQty = (fileName) => {
+    const bad = (selectedQuote.rooms || []).some(r => (r.windowGroups || []).some(g => hasBadQty(g) && (g.controlType === 'Motor' || g.solar)));
+    if (!bad) return false;
+    alert(`A motorized window on this quote has no proper quantity (marked "⚠️ fix"). Set its QTY with the pencil and tap "Save All Changes" first, then make the ${fileName}, so it charges the same motors as the screen.`);
+    return true;
+  };
   const [showInvoiceDialog, setShowInvoiceDialog] = useState(false);
   // The job's invoice number goes on EVERY version of the job, so deleting
   // one version forever can't lose it. The open quote is a copy, so it gets
@@ -67,7 +78,7 @@ export default function QuoteActionButtons({
     // picks, Motor/Solar/Hub as their own summary lines, then Total/
     // Tax/Discount/Grand Total/Advance/Remaining Balance, then the
     // fixed Terms & Conditions / Warranty Coverage pages.
-    if (stopIfUnsaved('invoice')) return;
+    if (stopIfUnsaved('invoice') || stopIfBadQty('invoice')) return;
     const { hasRangePricing } = buildInvoiceLineItems(selectedQuote);
     if (hasRangePricing) {
       // Rooms still choosing between blind types (e.g. Roller vs Zebra) are
@@ -152,7 +163,7 @@ export default function QuoteActionButtons({
       {/* The quote as a client-ready PDF or Word file, styled like the
           invoice (no payment lines; ranges and Roller/Zebra options shown). */}
       <button
-        onClick={() => { if (!stopIfUnsaved('quote file')) setShowQuoteDocDialog(true); }}
+        onClick={() => { if (!stopIfUnsaved('quote file') && !stopIfBadQty('quote file')) setShowQuoteDocDialog(true); }}
         style={{ width: '100%', padding: '12px', marginBottom: '12px', borderRadius: '8px', fontWeight: 'bold', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', fontSize: '14px', background: '#9a3412', color: '#fff', border: 'none', cursor: 'pointer' }}
       >
         📄 Download Quote (PDF or Word)

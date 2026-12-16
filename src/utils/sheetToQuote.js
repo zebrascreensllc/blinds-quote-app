@@ -22,7 +22,7 @@
 // pruneRooms() (generateQuote) moves the price to wherever the window ends up,
 // even when one saved group (qty 6) becomes six rooms (keyTargets).
 
-import { getLocationLabel, isManualMotor } from './measurementUtils';
+import { getLocationLabel, isManualMotor, CORDLESS_MOTOR } from './measurementUtils';
 import { quoteCassetteFromRow } from './cassette';
 import { SMALL_MOTOR, SMALL_MOTOR_SHEET_TYPE } from './smallMotor';
 import { motorOnlyItemsFromRows } from './motorOnly';
@@ -31,6 +31,16 @@ const BLANK_GROUP = { id: 1, quantity: '', width: '', height: '', controlType: '
 
 const str = v => String(v ?? '').trim();
 const isMotorRow = row => !!(row.motor && !isManualMotor(row.motor));
+// Cordless on the quote: the sheet says so (Cordless). Sheets made before the
+// sheet had a Cordless option (2026-12-16) wrote a cordless window as plain
+// "Manual" - such a row whose quote window is Cordless stays Cordless, so a
+// version made from an older sheet is never re-priced as a chain blind.
+const controlTypeOfRow = (row, src) => {
+  if (isMotorRow(row)) return 'Motor';
+  if (row.motor === CORDLESS_MOTOR) return 'Cordless';
+  if ((!row.motor || row.motor === 'Manual') && src && src.controlType === 'Cordless') return 'Cordless';
+  return 'Manual';
+};
 
 /**
  * Which quote was this sheet pulled from?
@@ -67,7 +77,7 @@ function groupFromRow(row, src, sizeFallback) {
     quantity: '1',
     width: str(row.width) || (sizeFallback ? str(sizeFallback.width) : ''),
     height: str(row.height) || (sizeFallback ? str(sizeFallback.height) : ''),
-    controlType: motor ? 'Motor' : 'Manual',
+    controlType: controlTypeOfRow(row, src),
     // The sheet decides Small vs regular motor, like it decides Motor vs Manual.
     motorSize: motor && row.motor === SMALL_MOTOR_SHEET_TYPE ? SMALL_MOTOR : '',
     solar: motor ? (row.solar || false) : false,
