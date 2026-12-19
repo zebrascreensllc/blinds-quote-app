@@ -12,6 +12,12 @@
 import { parseUnits } from './formatters';
 import { DEFAULT_CASSETTE, cassetteFromQuoteGroup } from './cassette';
 import { isSmallMotor, SMALL_MOTOR_SHEET_TYPE } from './smallMotor';
+import { quoteMotorOnlyItems, motorOnlySheetType, MOTOR_ONLY_BLIND_TYPE, DEFAULT_MOTOR_ONLY_KIND, isMotorOnlyKind } from './motorOnly';
+
+// Motor-only rows (a motor sold with no blind, see utils/motorOnly.js):
+// row.motorOnly = the kind ('small' | 'zigbee' | 'cordless'), row.motor = the
+// supplier's motor type. They need no width/height/fabric/cassette/mount.
+export const isMotorOnlyRow = (row) => !!(row && row.motorOnly);
 
 // ---- Dropdown option constants -------------------------------------------
 
@@ -29,10 +35,16 @@ export const CHAIN_WAND_OPTIONS = [
 // chain typed under 'Custom' showed as Smart). Both keep the text in
 // row.motorCustomText.
 export const MANUAL_CUSTOM_MOTOR = 'Manual - Custom';
+// A Cordless blind (no chain, no motor) - a quote choice that is priced
+// higher than Manual. Before 2026-12-16 the sheet had no Cordless option, so a
+// cordless window reached the supplier as plain "Manual" (a chain blind) and a
+// quote made back from the sheet re-priced it as Manual. It is a manual-type
+// window (no remote) and exports as Manual + Motor-type "Cordless".
+export const CORDLESS_MOTOR = 'Cordless';
 // 'Small motor' (2026-11-26) is a Smart type (needs a remote like any motor);
 // the quote prices it at $65 instead of $80 - see utils/smallMotor.js.
-export const MOTOR_OPTIONS = ['Manual', 'motor-recharge', 'motor-Zigbee', 'motor-wire-zigbee', SMALL_MOTOR_SHEET_TYPE, 'Custom', ...CHAIN_WAND_OPTIONS, MANUAL_CUSTOM_MOTOR];
-export const isManualMotor = motor => motor === 'Manual' || motor === MANUAL_CUSTOM_MOTOR || CHAIN_WAND_OPTIONS.includes(motor);
+export const MOTOR_OPTIONS = ['Manual', CORDLESS_MOTOR, 'motor-recharge', 'motor-Zigbee', 'motor-wire-zigbee', SMALL_MOTOR_SHEET_TYPE, 'Custom', ...CHAIN_WAND_OPTIONS, MANUAL_CUSTOM_MOTOR];
+export const isManualMotor = motor => motor === 'Manual' || motor === CORDLESS_MOTOR || motor === MANUAL_CUSTOM_MOTOR || CHAIN_WAND_OPTIONS.includes(motor);
 export const isCustomMotor = motor => motor === 'Custom' || motor === MANUAL_CUSTOM_MOTOR;
 // Dropdown text only - the stored value stays the plain option.
 export const motorOptionLabel = opt => opt === 'Custom' ? 'Custom (Smart / motor)' : opt === MANUAL_CUSTOM_MOTOR ? 'Manual - Custom (e.g. chain length)' : opt;
@@ -103,6 +115,54 @@ export const MOUNT_OPTIONS = [
 ];
 export const DEFAULT_MOUNT = 'Inside';
 
+// ---- Per-window Mount / Side (2026-12-10, owner's request) ----------------
+// The window card in Supplier Measurements sets these right next to width and
+// height. They write the SAME fields, with the SAME side effects, as the bulk
+// Mount / Motor Side / Chain Side tools, so both ways of changing a window
+// always agree.
+
+// Which side field a window uses: motorSide for a motorized window, chainSide
+// for a Manual (chain) one - the same split buildRowExportFields reads.
+export function sideFieldFor(row) {
+  return isManualMotor(row.motor) ? 'chainSide' : 'motorSide';
+}
+
+// 'Left' or 'Right' (Right = '' = the default, never exported).
+export function windowSide(row) {
+  return row[sideFieldFor(row)] === 'Left' ? 'Left' : 'Right';
+}
+
+// Patch for updateRow. Only the window's own side field is written.
+export function sidePatch(row, side) {
+  return { [sideFieldFor(row)]: side === 'Left' ? 'Left' : '' };
+}
+
+// Patch for updateRow. Like the bulk tool, any mount other than Extended
+// Brackets clears the bracket count so a stale number can't follow the
+// window; staying on Extended Brackets keeps the count already typed.
+export function mountPatch(row, mount) {
+  const keepCount = mount === EXTENDED_BRACKETS_MOUNT && row.mount === EXTENDED_BRACKETS_MOUNT;
+  return { mount, extendedBrackets: keepCount ? (row.extendedBrackets ?? null) : null };
+}
+
+// Choices for the window card's Mount dropdown: the standard list, plus the
+// window's current mount when it is a custom one typed in the bulk tool (so
+// the dropdown shows it instead of silently showing a different mount).
+export function mountChoicesFor(row) {
+  const current = row.mount || DEFAULT_MOUNT;
+  return MOUNT_OPTIONS.includes(current) ? MOUNT_OPTIONS : [...MOUNT_OPTIONS, current];
+}
+
+// Short note for a collapsed window card, listing only what is NOT default,
+// e.g. "Outside - No deduction · Chain Left". '' when everything is default.
+export function windowMountSideNote(row) {
+  const parts = [];
+  const mount = row.mount || DEFAULT_MOUNT;
+  if (mount !== DEFAULT_MOUNT) parts.push(mountDisplay({ ...row, mount }));
+  if (windowSide(row) === 'Left') parts.push(`${sideFieldFor(row) === 'chainSide' ? 'Chain' : 'Motor'} Left`);
+  return parts.join(' · ');
+}
+
 // Same-room size difference beyond this (in inches) gets flagged as a likely typo.
 // Tuned against a real example: siblings within ~1/16"-1/8" of each other are normal,
 // a window off by 13/16" from the rest of its room is almost always a mistake.
@@ -133,9 +193,12 @@ export function validateMeasurementFormat(text) {
     return { valid: true, decimal: null, message: null };
   }
 
-  // Whole number only, e.g. "34"
+  // Whole number only, e.g. "34". A window can't be 0 inches: "0" used to pass
+  // and reach the supplier file as a size (2026-12-16).
   if (/^\d+$/.test(trimmed)) {
-    return { valid: true, decimal: parseInt(trimmed, 10), message: null };
+    const n = parseInt(trimmed, 10);
+    if (n < 1) return { valid: false, decimal: null, message: `"${trimmed}" - a window can't be ${n} inches. Check for a typo.` };
+    return { valid: true, decimal: n, message: null };
   }
 
   // Whole + fraction ("34 5/16") or fraction alone ("5/16")
@@ -159,6 +222,8 @@ export function validateMeasurementFormat(text) {
         message: `"${trimmed}" - ${numerator}/16 isn't valid, numerator must be 1-15.`
       };
     }
+    // A fraction with no whole inches ("5/16") is a missing number, not a window.
+    if (whole < 1) return { valid: false, decimal: null, message: `"${trimmed}" is less than 1 inch - the whole inches are missing (e.g. 34 5/16).` };
     return { valid: true, decimal: whole + numerator / 16, message: null };
   }
 
@@ -442,7 +507,7 @@ export function expandQuoteIntoRows(quote, options = {}) {
   (quote.rooms || []).forEach(room => {
     const totalWindows = (room.windowGroups || []).reduce((sum, g) => sum + sheetGroupQty(g), 0);
     const fabricParts = (room.fabricInput || '').split(',').map(f => f.trim()).filter(f => f);
-    const singleFabric = fabricParts.length === 1 ? fabricParts[0] : '';
+    const singleFabric = fabricParts.length === 1 ? fabricParts[0].toUpperCase() : '';
     const blindType = (room.blindTypes && room.blindTypes[0]) || 'Roller';
 
     let windowCounter = 0;
@@ -463,7 +528,7 @@ export function expandQuoteIntoRows(quote, options = {}) {
           locationBase: room.name || 'Room',
           locationIndex: windowCounter,
           totalInLocation: totalWindows,
-          motor: isMotor ? (isSmallMotor(group) ? SMALL_MOTOR_SHEET_TYPE : DEFAULT_MOTOR_TYPE) : 'Manual',
+          motor: isMotor ? (isSmallMotor(group) ? SMALL_MOTOR_SHEET_TYPE : DEFAULT_MOTOR_TYPE) : (group.controlType === 'Cordless' ? CORDLESS_MOTOR : 'Manual'),
           motorCustomText: '',
           motorSide: '', // '' = Right (default, not written to export), 'Left' = the exception
           chainSide: '', // same idea for a Manual (chain) window: '' = Right (default), 'Left' = the exception
@@ -497,7 +562,52 @@ export function expandQuoteIntoRows(quote, options = {}) {
       }
     });
   });
+
+  // Motors sold with no blind: one row per motor, after the windows. A motor
+  // with no location is listed as "Motor only".
+  quoteMotorOnlyItems(quote).forEach((item, itemIdx) => {
+    for (let i = 0; i < item.quantity; i++) {
+      rows.push({
+        ...createMotorOnlyRow({ clientName: quote.clientName || '', locationBase: item.location || MOTOR_ONLY_BLIND_TYPE, kind: item.kind }),
+        id: `row-${Date.now()}-${rows.length}-${Math.random().toString(36).slice(2, 8)}`,
+        sourceQuoteId: quote.id,
+        sourceQuoteName: quote.quoteName || '',
+        sourceMotorOnlyIdx: itemIdx
+      });
+    }
+  });
+  // Number every location across windows AND motors ("Living Room 1..3"),
+  // so a motor named like a room never repeats a window's label - and across
+  // rooms with the same name: two rooms both called "Bedroom" used to give the
+  // supplier "Bedroom 1, Bedroom 2, Bedroom" while the invoice said Bedroom
+  // 1-3 (2026-12-16). With unique room names this numbers exactly as before.
+  {
+    const totals = {};
+    rows.forEach(r => { totals[r.locationBase] = (totals[r.locationBase] || 0) + 1; });
+    const seen = {};
+    rows.forEach(r => {
+      seen[r.locationBase] = (seen[r.locationBase] || 0) + 1;
+      r.locationIndex = seen[r.locationBase];
+      r.totalInLocation = totals[r.locationBase];
+    });
+  }
   return rows;
+}
+
+/**
+ * A motor-only row (no blind): same shape as a window row so every list,
+ * remote tool and export keeps working, with the blind fields left blank.
+ */
+export function createMotorOnlyRow({ clientName = '', locationBase = MOTOR_ONLY_BLIND_TYPE, kind = DEFAULT_MOTOR_ONLY_KIND } = {}) {
+  const k = isMotorOnlyKind(kind) ? kind : DEFAULT_MOTOR_ONLY_KIND;
+  return {
+    ...createBlankMeasurementRow({ clientName, locationBase }),
+    motorOnly: k,
+    motor: motorOnlySheetType(k),
+    cassette: '',
+    mount: '',
+    blindType: MOTOR_ONLY_BLIND_TYPE
+  };
 }
 
 // ---- Blank/manual row (Bulk Measurements only - no source quote) ----------
@@ -555,7 +665,14 @@ export function createBlankMeasurementRow({ clientName = '', locationBase = '' }
  * this recomputed.
  */
 export function recomputeLocationIndices(rows) {
-  const keyOf = (r) => (r.locationBase || '').trim();
+  // Numbered per client: in a sheet combining two clients, both with a
+  // "Living Room", each client's windows keep "Living Room 1, 2" instead of
+  // the second client's becoming "Living Room 3, 4" after any edit
+  // (2026-12-16). A sheet for one client numbers exactly as before.
+  const keyOf = (r) => {
+    const base = (r.locationBase || '').trim();
+    return base ? `${(r.clientName || '').trim().toLowerCase()}\u0000${base}` : '';
+  };
   const counts = {};
   rows.forEach(r => {
     const k = keyOf(r);
@@ -588,7 +705,8 @@ export function recomputeLocationIndices(rows) {
 export function findRoomsWithMixedFabric(rows) {
   const byRoom = {};
   rows.forEach(row => {
-    const fabric = (row.fabricNumber || '').trim();
+    // Case doesn't make a different fabric (83003A = 83003a).
+    const fabric = (row.fabricNumber || '').trim().toUpperCase();
     if (!fabric) return;
     const key = roomScopeKey(row);
     if (!byRoom[key]) byRoom[key] = new Set();
@@ -611,6 +729,11 @@ export function getIncompleteFields(row) {
   // ever fires for a manually-added Bulk Measurements window that hasn't
   // had its Location filled in yet.
   if (!(row.locationBase || '').trim()) missing.push('location');
+  if (isMotorOnlyRow(row)) {
+    // A motor sold with no blind: only its remote matters to the supplier.
+    if (!row.remoteGroup && !row.noRemote) missing.push('remote group');
+    return missing;
+  }
   if (!row.width.trim()) missing.push('width');
   if (!row.height.trim()) missing.push('height');
   if (!row.fabricNumber.trim()) missing.push('fabric');
@@ -661,8 +784,30 @@ export function buildRowExportFields(row, idx, remoteLabels) {
   // the same way: "Manual - chain 6ft".
   const motorType = isMotor
     ? (row.motor === 'Custom' ? row.motorCustomText : row.motor)
-    : (isChainWand ? row.motor : row.motor === MANUAL_CUSTOM_MOTOR ? manualCustomText(row.motorCustomText) : '');
+    : (isChainWand || row.motor === CORDLESS_MOTOR ? row.motor : row.motor === MANUAL_CUSTOM_MOTOR ? manualCustomText(row.motorCustomText) : '');
   const cassette = row.cassette === 'Custom' ? row.cassetteCustomText : row.cassette;
+  if (isMotorOnlyRow(row)) {
+    // No blind: the supplier gets the motor, its remote and "Motor only".
+    return {
+      sNo: idx + 1,
+      clientName: row.clientName,
+      location: getLocationLabel(row),
+      comment: row.comment || '',
+      manualSmart,
+      motorType,
+      remote: remoteLabels[row.id] || (row.noRemote ? 'No remote' : ''),
+      cassette: '',
+      mount: '',
+      fabricNumber: '',
+      width: '',
+      height: '',
+      blindType: MOTOR_ONLY_BLIND_TYPE,
+      hasComment: !!(row.comment && row.comment.trim()),
+      hasMotorVariant: variants.length > 0,
+      hasNonDefaultMount: false,
+      isMotorOnly: true
+    };
+  }
   return {
     sNo: idx + 1,
     clientName: row.clientName,
@@ -674,7 +819,9 @@ export function buildRowExportFields(row, idx, remoteLabels) {
     remote: remoteLabels[row.id] || (isMotor && row.noRemote ? 'No remote' : ''),
     cassette,
     mount: mountDisplay(row),
-    fabricNumber: row.fabricNumber,
+    // Upper case for the supplier, whatever case it was typed in (an older
+    // quote typed "83003l" sent "83003l").
+    fabricNumber: String(row.fabricNumber || '').trim().toUpperCase(),
     width: row.width,
     height: row.height,
     blindType: row.blindType || '',

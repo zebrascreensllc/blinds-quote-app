@@ -162,3 +162,42 @@ test('solar panel warranty: 1 year, in the summary and in section 1', () => {
   assert.ok(WARRANTY_SUMMARY.includes('Solar Panel: 1 Year Limited Warranty'));
   assert.ok(WARRANTY_SECTIONS[0].bullets.some(b => /solar panels are covered under warranty for 1 year/i.test(b)));
 });
+
+// Motors sold with no blind (motor-only items, 2026-12-10) need remotes too.
+const moQuote = () => Q('v1', 1, { motorOnlyItems: [
+  { id: 'a', kind: 'zigbee', quantity: 2, price: 85, location: 'Patio' },
+  { id: 'b', kind: 'small', quantity: 1, price: 65, location: '' }
+] });
+const moRow = (kind, motor, loc, o = {}) => ({ id: 'mo' + Math.random(), motorOnly: kind, motor, clientName: 'Ann Smith', locationBase: loc, remoteGroup: null, remoteChannel: null, noRemote: false, sourceQuoteId: null, sourceRoomId: null, sourceGroupIdx: null, ...o });
+
+test('motor-only lines get remotes: no sheet = one per location', () => {
+  const r = remoteCol(moQuote(), null);
+  assert.deepEqual(r.cells.slice(6), ['Remote 3 - Ch 1', 'Remote 3 - Ch 2', 'Remote 4 - Ch 1']);
+  assert.equal(r.count, '4');
+});
+
+test('motor-only lines read the sheet: linked rows, and blank-sheet rows by kind + location', () => {
+  const v1 = moQuote();
+  const linked = [...pulledRows('v1'),
+    moRow('zigbee', 'motor-Zigbee', 'Patio', { sourceQuoteId: 'v1', sourceMotorOnlyIdx: 0, remoteGroup: 3, remoteChannel: 1 }),
+    moRow('zigbee', 'motor-Zigbee', 'Patio', { sourceQuoteId: 'v1', sourceMotorOnlyIdx: 0, remoteGroup: 3, remoteChannel: 2 }),
+    moRow('small', 'Small motor', 'Motor only', { sourceQuoteId: 'v1', sourceMotorOnlyIdx: 1, noRemote: true })];
+  const a = remoteCol(v1, invoiceMotorLabels(v1, [sheet(linked)], [v1]));
+  assert.deepEqual(a.cells.slice(6), ['Remote 3 - Ch 1', 'Remote 3 - Ch 2', 'No remote']);
+  assert.equal(a.count, '2');
+  // a Start blank sheet: rows in a different order, matched by kind and location
+  const blank = [...pulledRows(null).map(x => ({ ...x, sourceQuoteId: null, sourceRoomId: null, sourceGroupIdx: null })),
+    moRow('small', 'Small motor', 'Motor only', { remoteGroup: 4, remoteChannel: 1 }),
+    moRow('zigbee', 'motor-Zigbee', 'patio', { remoteGroup: 3, remoteChannel: 1 }),
+    moRow('zigbee', 'motor-Zigbee', 'Patio ', { remoteGroup: 3, remoteChannel: 2 })];
+  const b = remoteCol(v1, invoiceMotorLabels(v1, [sheet(blank)], [v1]));
+  assert.deepEqual(b.cells.slice(6), ['Remote 3 - Ch 1', 'Remote 3 - Ch 2', 'Remote 4 - Ch 1']);
+  assert.equal(b.count, '3'); // remotes 1 (all windows), 3 and 4
+});
+
+test('paid-in-full invoice keeps the remotes row and column', () => {
+  const v1 = Q('v1', 1);
+  const m = buildInvoiceModel(v1, { columns: COLS, paid: { date: '2026-12-18' } });
+  assert.equal(m.summary[0].label, 'Remotes included');
+  assert.ok(m.columns.some(c => c.key === 'remote'));
+});

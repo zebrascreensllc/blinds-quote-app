@@ -5,6 +5,7 @@ import { invoiceRemotes } from '../../utils/invoiceRemotes';
 import { generateInvoicePdf } from '../../utils/invoicePdf';
 import { invoiceMotorLabels } from '../../utils/invoiceMotorTypes';
 import { subscribeToBulkSheets } from '../../services/bulkMeasurementSync';
+import { paidDateText, todayIso } from '../../utils/paidInvoice';
 
 // "Create Invoice" options, shown as one sheet instead of a chain of
 // pop-up prompts: which columns go in the item table, the advance payment,
@@ -133,7 +134,13 @@ export default function InvoiceDialog({ quote, quotes, uid, grandMin, onClose, k
     }
   }, [quote, motorInfo]);
   const [columns, setColumns] = useState(() => loadSavedColumns(columnsKey));
-  const [advanceText, setAdvanceText] = useState(formatMoney(grandMin / 2));
+  // Half of the Grand Total the invoice itself prints (to the cent), so
+  // Advance + Remaining always split that exact number.
+  const [advanceText, setAdvanceText] = useState(() => {
+    let grand = grandMin;
+    try { grand = buildInvoiceModel(quote, {}).grandTotal; } catch (e) { /* fall back to the screen total */ }
+    return formatMoney(grand / 2);
+  });
   // Once the owner types an advance, it's theirs - changing the final price
   // no longer re-fills it with "half".
   const [advanceTouched, setAdvanceTouched] = useState(false);
@@ -143,6 +150,10 @@ export default function InvoiceDialog({ quote, quotes, uid, grandMin, onClose, k
   const [priceMode, setPriceMode] = useState('keep');
   const [finalText, setFinalText] = useState('');
   const [busy, setBusy] = useState(null); // 'pdf' | 'docx' while creating
+  // "Paid in full" final invoice (2026-12-15): same prices, but the file
+  // says PAID IN FULL and ends with Balance Due $0.00.
+  const [paidMode, setPaidMode] = useState(false);
+  const [paidDate, setPaidDate] = useState(() => todayIso());
 
   const toggleColumn = (key) => {
     setColumns(prev => (prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]));
@@ -182,6 +193,13 @@ export default function InvoiceDialog({ quote, quotes, uid, grandMin, onClose, k
     }
   }, [isQuoteDoc, quote, discountAmount]);
 
+  // A discount changes the Grand Total, so an advance the owner hasn't typed
+  // follows it (it stayed at half of the total BEFORE the discount, 2026-12-16).
+  useEffect(() => {
+    if (isQuoteDoc || priceMode !== 'keep' || advanceTouched) return;
+    if (typeof calculatedGrandTotal === 'number' && Number.isFinite(calculatedGrandTotal)) setAdvanceText(formatMoney(calculatedGrandTotal / 2));
+  }, [calculatedGrandTotal, priceMode, advanceTouched, isQuoteDoc]);
+
   const onFinalTextChange = (text) => {
     setFinalText(text);
     const value = parseMoneyInput(text);
@@ -217,6 +235,7 @@ export default function InvoiceDialog({ quote, quotes, uid, grandMin, onClose, k
   else if (!changingPrice && discountAmount === null) problem = 'Discount must be a number, e.g. 0 or 150.';
   else if (discountTooBig) problem = discountTooBigText;
   else if (advanceAmount > (changingPrice ? finalPrice : calculatedGrandTotal) + 0.005) problem = 'Advance Payment is more than the Grand Total.';
+  else if (paidMode && !paidDateText(paidDate)) problem = 'Pick the date the client paid.';
 
   const [downloaded, setDownloaded] = useState({});
   // A created file waiting for a tap on "Send", used when the phone won't
@@ -247,14 +266,15 @@ export default function InvoiceDialog({ quote, quotes, uid, grandMin, onClose, k
     saveColumns(ordered, columnsKey);
     const motorLabels = motorInfo ? motorInfo.labels : null;
     const remotes = motorInfo ? motorInfo.remotes : null;
+    const paid = !isQuoteDoc && paidMode ? { date: paidDate } : null;
     const options = isQuoteDoc
       ? { docType: 'quote', discountAmount, columns: ordered, motorLabels, remotes }
       : changingPrice
-      ? { advanceAmount, discountAmount: 0, finalPrice, columns: ordered, motorLabels, remotes }
-      : { advanceAmount, discountAmount, columns: ordered, motorLabels, remotes };
+      ? { advanceAmount, discountAmount: 0, finalPrice, columns: ordered, motorLabels, remotes, paid }
+      : { advanceAmount, discountAmount, columns: ordered, motorLabels, remotes, paid };
     try {
       const blob = format === 'pdf' ? await generateInvoicePdf(quote, options) : await generateInvoiceDocx(quote, options);
-      const fileName = invoiceFileName(quote, format, kind);
+      const fileName = invoiceFileName(quote, format, paid ? 'paid' : kind);
       const file = invoiceFile(blob, fileName, format);
       if (canShareFile(file)) {
         // Phone: open the share sheet with just the file (no link).
@@ -402,9 +422,40 @@ export default function InvoiceDialog({ quote, quotes, uid, grandMin, onClose, k
           </>
         )}
 
-        <label style={labelStyle} htmlFor="invoice-advance">Advance Payment ($)</label>
+        <span style={labelStyle}>Payment</span>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '12px' }}>
+          {[
+            { paid: false, label: 'Balance still due' },
+            { paid: true, label: '✅ Paid in full' }
+          ].map(opt => {
+            const on = paidMode === opt.paid;
+            const color = opt.paid ? '#15803d' : '#0e7490';
+            return (
+              <button
+                key={opt.label}
+                type="button"
+                onClick={() => setPaidMode(opt.paid)}
+                aria-pressed={on}
+                style={{ padding: '12px 10px', borderRadius: '8px', border: `1px solid ${on ? color : '#444'}`, background: on ? `${color}33` : '#1f1f1f', color: '#fff', fontSize: '14px', fontWeight: on ? 'bold' : 'normal', minHeight: '44px', cursor: 'pointer' }}
+              >
+                {on ? '● ' : '○ '}{opt.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {paidMode && (
+          <>
+            <label style={labelStyle} htmlFor="invoice-paid-date">Date paid</label>
+            <input id="invoice-paid-date" type="date" value={paidDate} onChange={(e) => setPaidDate(e.target.value)} style={{ ...inputStyle, marginBottom: '16px', minHeight: '44px' }} />
+          </>
+        )}
+
+        <label style={labelStyle} htmlFor="invoice-advance">{paidMode ? 'Advance paid earlier ($)' : 'Advance Payment ($)'}</label>
         <input id="invoice-advance" type="text" inputMode="decimal" value={advanceText} onChange={(e) => { setAdvanceTouched(true); setAdvanceText(e.target.value); }} style={{ ...inputStyle, marginBottom: '4px' }} />
-        <div style={{ fontSize: '12px', color: '#888', marginBottom: '16px' }}>Starts at half of the Grand Total - change it if different.</div>
+        <div style={{ fontSize: '12px', color: '#888', marginBottom: '16px' }}>{paidMode
+          ? 'Shown as "Advance Payment (received)" and "Final Payment (received)". Enter 0 if the client paid everything at once. Balance Due prints as $0.'
+          : 'Starts at half of the Grand Total - change it if different.'}</div>
         </>)}
 
         {problem && <div style={{ color: '#f87171', fontSize: '13px', marginBottom: '12px' }}>{problem}</div>}

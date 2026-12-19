@@ -175,3 +175,45 @@ export function sizeTextProblem(text) {
   if (!(parseUnits(s) > 0)) return 'must be more than 0';
   return null;
 }
+
+// ---- Sizes shown to the CLIENT (invoice / quote PDF and Word) -------------
+// Sizes copied from a measurement sheet are in the supplier's sixteenths
+// ("69 8/16", "34 14/16") and a typed size can carry an inch mark ("48\"").
+// On a client document that read as "69 8/16" next to "69 1/2". This only
+// changes how the size is SHOWN: the same number, written the usual way
+// ("69 1/2", "34 7/8", "48"). Text that isn't a plain inch size (feet, an
+// odd decimal like 35.3, anything unreadable) is shown as typed, minus a
+// trailing inch mark, so nothing is ever rounded into a different size.
+const reduceFraction = (num, den) => {
+  const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+  const g = gcd(num, den);
+  return `${num / g}/${den / g}`;
+};
+
+export function sizeForDisplay(text) {
+  const raw = String(text ?? '').trim();
+  if (!raw) return '';
+  if (/['’′]|ft|feet/i.test(raw)) return raw; // feet: exactly as typed
+  const noMark = raw.replace(/\s*(?:"|”|″|inches|inch|in)\s*$/i, '').trim();
+  // Only plain inch sizes are rewritten ("69 8/16", "35.5", "5/16"). Feet,
+  // "35-1/2" and anything else unusual stay as typed (minus the inch mark).
+  if (!/^(?:\d+(?: \d+\/\d+)?|\d+\.\d+|\d+\/\d+)$/.test(noMark)) return noMark || raw;
+  const value = parseUnits(noMark);
+  if (!(value > 0)) return noMark || raw;
+  const sixteenths = value * 16;
+  if (Math.abs(sixteenths - Math.round(sixteenths)) > 1e-9) return noMark;
+  const whole = Math.floor(Math.round(sixteenths) / 16);
+  const rem = Math.round(sixteenths) % 16;
+  if (rem === 0) return String(whole);
+  return whole > 0 ? `${whole} ${reduceFraction(rem, 16)}` : reduceFraction(rem, 16);
+}
+
+// A sales tax rate typed on the quote screen, in percent. "825" (the dot
+// forgotten) used to be saved as 825% tax with no question (2026-12-16).
+// Returns '' when fine, else what to tell the owner.
+export const MAX_TAX_PERCENT = 15;
+export function taxPercentProblem(percent) {
+  if (typeof percent !== 'number' || !Number.isFinite(percent) || percent < 0) return 'Type the tax rate as a percent, e.g. 8.25.';
+  if (percent > MAX_TAX_PERCENT) return `${percent}% tax looks wrong. Type the rate as a percent, e.g. 8.25 (not 825).`;
+  return '';
+}

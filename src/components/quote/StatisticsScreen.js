@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { ArrowLeft, TrendingUp } from 'lucide-react';
 import { PRICING_DATA } from '../../data/pricingData';
-import { calculateGroupQuote, getBlindTypeFromFabric, getHubTotal, estimateBlindTypes } from '../../utils/pricing';
+import { calculateGroupQuote, getBlindTypeFromFabric, getHubTotal, estimateBlindTypes, motorizedWindowsInRoom } from '../../utils/pricing';
 import { isRangeOverride } from '../../utils/formatters';
 import { subscribeToAnalysisEntries } from '../../services/analysisSync';
 import { isSmallMotor, smallMotorClientCost } from '../../utils/smallMotor';
+import { quoteMotorOnlyTotal, motorOnlySupplierTotal } from '../../utils/motorOnly';
 
 // Pure, only used by this screen - relocated as-is from App.js.
 const getLatestQuoteVersions = (quotesToProcess) => {
@@ -92,7 +93,7 @@ export default function StatisticsScreen({ quotes, setCurrentView, uid }) {
     const dashSolarCostDelta = dashEffectiveSolarCost - dashDefaultSolarCost;
     quote.rooms.forEach(room => {
       const fabricNumbers = room.fabricInput.split(',').map(f => f.trim()).filter(f => f);
-      const motorizedCount = room.windowGroups.filter(w => w.controlType === 'Motor').length;
+      const motorizedCount = motorizedWindowsInRoom(room);
 
       // Determine blind type from ACTUAL FABRICS entered
       let actualBlindType = (room.blindTypes || ['Roller'])[0];
@@ -134,6 +135,8 @@ export default function StatisticsScreen({ quotes, setCurrentView, uid }) {
     // Hub has no known supplier cost (see getHubTotal), so its full charge
     // is added straight to profit, once per quote - not per window.
     quoteProfit += getHubTotal(quote);
+    // Motor-only items: price minus the (assumed) supplier cost per motor.
+    quoteProfit += quoteMotorOnlyTotal(quote) - motorOnlySupplierTotal(quote.motorOnlyItems, quote.pricing || null);
 
     stats.monthlyStats[monthKey].profit += quoteProfit;
     stats.totalProfit += quoteProfit;

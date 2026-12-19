@@ -4,13 +4,15 @@ import {
 } from 'docx';
 import { PRICING_DATA } from '../data/pricingData';
 import { SALES_TAX_RATE } from './constants';
-import { calculateGroupQuote, getBlindTypeFromFabric, getHubTotal, estimateBlindTypes, estimateOptionTotals, optionGrandTotals } from './pricing';
-import { formatMoney, formatPrice } from './formatters';
+import { calculateGroupQuote, getBlindTypeFromFabric, getHubTotal, estimateBlindTypes, motorizedWindowsInRoom, estimateOptionTotals, optionGrandTotals } from './pricing';
+import { formatMoney, formatPrice, sizeForDisplay } from './formatters';
 import { quoteCassetteLabel } from './cassette';
 import { INVOICE_BUSINESS, TERMS_AND_CONDITIONS, WARRANTY_SUMMARY, WARRANTY_SECTIONS } from './invoiceContent';
 import zebraLogoUrl from '../assets/zebra-logo.png';
 import { isSmallMotor, SMALL_MOTOR_INVOICE_LABEL, smallMotorClientCost } from './smallMotor';
 import { invoiceRemotes, remoteText } from './invoiceRemotes';
+import { quoteMotorOnlyItems, motorOnlyClientLabel, MOTOR_ONLY_BLIND_TYPE } from './motorOnly';
+import { normalizePaidInfo, paymentSummaryLines, paidHeaderLines, PAID_THANK_YOU, PAID_GREEN } from './paidInvoice';
 
 const isRangeOverride = (v) => v !== null && typeof v === 'object' && typeof v.min === 'number' && typeof v.max === 'number';
 
@@ -47,7 +49,7 @@ export function buildInvoiceLineItems(quote, { motorLabels = null } = {}) {
         if (detectedType) { actualBlindType = detectedType; break; }
       }
     }
-    const motorizedCount = room.windowGroups.filter(w => w.controlType === 'Motor').length;
+    const motorizedCount = motorizedWindowsInRoom(room);
 
     room.windowGroups.forEach((group, groupIdx) => {
       const q = calculateGroupQuote(group, fabricNumbers, estimateBlindTypes(room, fabricNumbers, actualBlindType), motorizedCount, storedPricing);
@@ -82,21 +84,24 @@ export function buildInvoiceLineItems(quote, { motorLabels = null } = {}) {
       const groupLabels = (motorLabels && Array.isArray(motorLabels[priceKey])) ? motorLabels[priceKey] : [];
       for (let i = 0; i < quantity; i++) {
         items.push({
-          location: room.name || 'Room',
-          // Which window this is (for the remote column): the group's price
-          // key and the window's place in the group, plus its room.
-          roomId: room.id,
+          // Which saved window this row is (perWindowPrices key); not shown.
           priceKey,
+          location: room.name || 'Room',
+          // Which window this is (for the remote column): its room and its
+          // place in the group (priceKey above names the group).
+          roomId: room.id,
           windowIdx: i,
-          width: group.width || '',
-          height: group.height || '',
+          // As the client reads sizes ("69 1/2", not the sheet's "69 8/16").
+          width: sizeForDisplay(group.width),
+          height: sizeForDisplay(group.height),
           motorSmart: group.controlType === 'Motor' ? 'Smart' : 'Manual',
           // Small motor: still Smart, but priced on its own line (see computeInvoiceTotals).
           smallMotor: isSmallMotor(group),
           // The specific type from the measurement sheet, if any (display only).
           // With no sheet label: a small motor reads "Motor with remote" and a
           // regular motor (Zigbee by default) "Smart motor" (owner, 2026-11-26).
-          motorLabel: typeof groupLabels[i] === 'string' && groupLabels[i].trim() ? groupLabels[i].trim() : (isSmallMotor(group) ? SMALL_MOTOR_INVOICE_LABEL : (group.controlType === 'Motor' ? 'Smart motor' : null)),
+          // A Cordless blind says "Cordless" (it used to print "Manual", 2026-12-16).
+          motorLabel: typeof groupLabels[i] === 'string' && groupLabels[i].trim() ? groupLabels[i].trim() : (isSmallMotor(group) ? SMALL_MOTOR_INVOICE_LABEL : (group.controlType === 'Motor' ? 'Smart motor' : (group.controlType === 'Cordless' ? 'Cordless' : null))),
           // The exact type when a fabric is picked; otherwise every type
           // the room is still choosing between ("Roller / Zebra").
           blindType: fabricNumbers.length > 0 ? actualBlindType : (room.blindTypes || [actualBlindType]).join(' / '),
@@ -116,6 +121,36 @@ export function buildInvoiceLineItems(quote, { motorLabels = null } = {}) {
         });
       }
     });
+  });
+
+  // Motor-only items (motors sold with no blind): one row per motor, after
+  // the windows, at the item's own price. They are NOT counted in the
+  // "Motor windows" lines (see computeInvoiceTotals) - their price is the row.
+  quoteMotorOnlyItems(quote).forEach((mo, moIdx) => {
+    for (let i = 0; i < mo.quantity; i++) {
+      items.push({
+        location: mo.location || MOTOR_ONLY_BLIND_TYPE,
+        // For the remote column: the sheet's remotes for this item are filed
+        // under `mo_${moIdx}`; with no sheet, motors at one location share a remote.
+        priceKey: `mo_${moIdx}`,
+        roomId: `motor-only:${String(mo.location || '').trim().toLowerCase()}`,
+        windowIdx: i,
+        width: '',
+        height: '',
+        motorSmart: 'Smart',
+        motorOnly: true,
+        smallMotor: false,
+        // "(motor only)" so the client sees there is no blind on this line,
+        // whichever columns were chosen.
+        motorLabel: `${motorOnlyClientLabel(mo.kind)} (motor only)`,
+        blindType: MOTOR_ONLY_BLIND_TYPE,
+        fabric: '',
+        solar: false,
+        cassette: '',
+        unitPrice: mo.price,
+        unitPriceMax: mo.price
+      });
+    }
   });
 
   // Number same-named locations ("Living Room 1", "Living Room 2"...),
@@ -215,6 +250,8 @@ function buildInvoiceNumber(quote, prefix = 'INV') {
 // quote screen); an exact price keeps cents. Same rule as the Price
 // Breakdown Excel. Used by the client QUOTE document only - the invoice is
 // always a single number.
+const signedMoney = (n) => (n < 0 ? `-$${formatMoney(-n)}` : `$${formatMoney(n)}`);
+
 export const fmtMaybeRange = (min, max) => (
   typeof max === 'number' && Math.abs(max - min) >= 0.005
     ? formatPrice(min, max)
@@ -228,8 +265,10 @@ export const fmtMaybeRange = (min, max) => (
  */
 export function computeInvoiceTotals(quote, items, { advanceAmount = 0, discountAmount = 0 } = {}) {
   const storedPricing = quote.pricing || null;
-  const motorCount = items.filter(it => it.motorSmart === 'Smart' && !it.smallMotor).length;
-  const smallMotorCount = items.filter(it => it.motorSmart === 'Smart' && it.smallMotor).length;
+  // Motors ON blinds only - a motor-only row is priced by its own row.
+  const motorCount = items.filter(it => it.motorSmart === 'Smart' && !it.smallMotor && !it.motorOnly).length;
+  const smallMotorCount = items.filter(it => it.motorSmart === 'Smart' && it.smallMotor && !it.motorOnly).length;
+  const motorOnlyTotal = items.filter(it => it.motorOnly).reduce((sum, it) => sum + it.unitPrice, 0);
   const effectiveSmallMotorCost = smallMotorClientCost(storedPricing, quote.editedPrices);
   const smallMotorGrandTotal = smallMotorCount * effectiveSmallMotorCost;
   const solarCount = (quote.rooms || []).reduce((sum, room) => sum + room.windowGroups.filter(g => g.solar).reduce((s2, g) => s2 + (parseInt(g.quantity) || 0), 0), 0);
@@ -258,7 +297,7 @@ export function computeInvoiceTotals(quote, items, { advanceAmount = 0, discount
 
   return {
     motorCount, solarCount, effectiveMotorCost, effectiveSolarCost, motorGrandTotal, solarGrandTotal, hubTotal,
-    smallMotorCount, effectiveSmallMotorCost, smallMotorGrandTotal,
+    smallMotorCount, effectiveSmallMotorCost, smallMotorGrandTotal, motorOnlyTotal,
     itemsSubtotal, itemsSubtotalMax, total, totalMax, taxRate, salesTax, salesTaxMax, otherExpensesAmount, otherExpensesLabel, grandTotal, grandTotalMax, remainingBalance
   };
 }
@@ -367,8 +406,11 @@ function applyRemotes(items, columnKeys, sheetRemotes) {
  * "Discount" (or "Price adjustment" if the agreed price is higher) line
  * makes it add up exactly to finalPrice.
  */
-export function buildInvoiceModel(quote, { advanceAmount = 0, discountAmount = 0, columns, finalPrice = null, motorLabels = null, remotes = null, docType = 'invoice' } = {}) {
+export function buildInvoiceModel(quote, { advanceAmount = 0, discountAmount = 0, columns, finalPrice = null, motorLabels = null, remotes = null, docType = 'invoice', paid = null } = {}) {
   if (docType === 'quote') return buildQuoteDocModel(quote, { discountAmount, columns, motorLabels, remotes });
+  // paid = { date: 'YYYY-MM-DD' } for a "Paid in full" final
+  // invoice (utils/paidInvoice.js). Only the payment lines change.
+  const paidInfo = normalizePaidInfo(paid);
   const useFinalPrice = typeof finalPrice === 'number' && Number.isFinite(finalPrice) && finalPrice >= 0;
   if (useFinalPrice) discountAmount = 0;
   const { items } = buildInvoiceLineItems(quote, { motorLabels });
@@ -398,9 +440,8 @@ export function buildInvoiceModel(quote, { advanceAmount = 0, discountAmount = 0
   if (!showsUnitPrice) {
     const shortGrand = useFinalPrice ? finalPrice : grandTotal;
     summary.push({ label: 'Grand Total', value: `$${formatMoney(shortGrand)}`, bold: true });
-    summary.push({ label: 'Advance Payment', value: `$${formatMoney(advanceAmount)}`, bold: true, color: '0e7490' });
-    summary.push({ label: 'Remaining Balance', value: `$${formatMoney(shortGrand - advanceAmount)}`, bold: true, color: '0e7490' });
-    return finishModel(quote, cols, rows, highlights, summary, grandTotal, shortGrand, shortGrand - advanceAmount);
+    summary.push(...paymentSummaryLines(shortGrand, advanceAmount, paidInfo));
+    return withPaid(finishModel(quote, cols, rows, highlights, summary, grandTotal, shortGrand, paidInfo ? 0 : shortGrand - advanceAmount), paidInfo);
   }
   if (motorCount > 0) summary.push({ label: `Motor windows ${motorCount}*$${formatMoney(effectiveMotorCost)}`, value: `$${formatMoney(motorGrandTotal)}` });
   if (smallMotorCount > 0) summary.push({ label: `${SMALL_MOTOR_INVOICE_LABEL} windows ${smallMotorCount}*$${formatMoney(effectiveSmallMotorCost)}`, value: `$${formatMoney(smallMotorGrandTotal)}` });
@@ -412,7 +453,9 @@ export function buildInvoiceModel(quote, { advanceAmount = 0, discountAmount = 0
   summary.push({ label: 'Total', value: `$${formatMoney(total)}`, bold: true });
   summary.push({ label: `Sales Tax ${formatMoney(taxRate * 100)}%`, value: `$${formatMoney(salesTax)}` });
   if (discountAmount > 0) summary.push({ label: 'Discount', value: `-$${formatMoney(discountAmount)}`, color: 'CC0000' });
-  if (otherExpensesAmount > 0) summary.push({ label: otherExpensesLabel, value: `$${formatMoney(otherExpensesAmount)}` });
+  // Any amount that changes the Grand Total gets its line, so the totals add up
+  // (an older quote may hold a negative one, see cleanOtherExpenses).
+  if (otherExpensesAmount !== 0) summary.push({ label: otherExpensesLabel, value: signedMoney(otherExpensesAmount) });
   // Agreed final price with the breakdown shown: one adjustment line bridges
   // the calculated Grand Total to the agreed one (rounded to cents first so
   // a sub-cent difference never prints as "-$0").
@@ -422,12 +465,19 @@ export function buildInvoiceModel(quote, { advanceAmount = 0, discountAmount = 0
     if (diff < 0) summary.push({ label: 'Discount', value: `-$${formatMoney(-diff)}`, color: 'CC0000' });
     else if (diff > 0) summary.push({ label: 'Price adjustment', value: `$${formatMoney(diff)}` });
   }
-  const finalRemaining = finalGrand - advanceAmount;
+  const finalRemaining = paidInfo ? 0 : finalGrand - advanceAmount;
   summary.push({ label: 'Grand Total', value: `$${formatMoney(finalGrand)}`, bold: true });
-  summary.push({ label: 'Advance Payment', value: `$${formatMoney(advanceAmount)}`, bold: true, color: '0e7490' });
-  summary.push({ label: 'Remaining Balance', value: `$${formatMoney(finalRemaining)}`, bold: true, color: '0e7490' });
+  summary.push(...paymentSummaryLines(finalGrand, advanceAmount, paidInfo));
 
-  return finishModel(quote, cols, rows, highlights, summary, grandTotal, finalGrand, finalRemaining);
+  return withPaid(finishModel(quote, cols, rows, highlights, summary, grandTotal, finalGrand, finalRemaining), paidInfo);
+}
+
+// A paid invoice: the stamp + a "Paid on" line in the header and a
+// thank-you note under the totals. An unpaid invoice gets paid: null and
+// prints exactly as before.
+function withPaid(model, paidInfo) {
+  if (!paidInfo) return { ...model, paid: null, paidHeaderLines: [] };
+  return { ...model, paid: paidInfo, paidHeaderLines: paidHeaderLines(paidInfo), notes: [...model.notes, PAID_THANK_YOU] };
 }
 
 /**
@@ -466,7 +516,7 @@ function buildQuoteDocModel(quote, { discountAmount = 0, columns, motorLabels = 
     summary.push({ label: 'Total', value: fmtMaybeRange(totals.total, totals.totalMax), bold: true });
     summary.push({ label: `Sales Tax ${formatMoney(totals.taxRate * 100)}%`, value: fmtMaybeRange(totals.salesTax, totals.salesTaxMax) });
     if (discount > 0) summary.push({ label: 'Discount', value: `-$${formatMoney(discount)}`, color: 'CC0000' });
-    if (totals.otherExpensesAmount > 0) summary.push({ label: totals.otherExpensesLabel, value: `$${formatMoney(totals.otherExpensesAmount)}` });
+    if (totals.otherExpensesAmount !== 0) summary.push({ label: totals.otherExpensesLabel, value: signedMoney(totals.otherExpensesAmount) });
   }
   summary.push({ label: 'Grand Total', value: fmtMaybeRange(totals.grandTotal, totals.grandTotalMax), bold: true, color: '0e7490' });
 
@@ -480,7 +530,7 @@ function buildQuoteDocModel(quote, { discountAmount = 0, columns, motorLabels = 
   if (options) {
     optionGrand = optionGrandTotals(options, {
       motorGrandTotal: totals.motorGrandTotal, smallMotorGrandTotal: totals.smallMotorGrandTotal, solarGrandTotal: totals.solarGrandTotal,
-      hubTotal: totals.hubTotal, taxRate: totals.taxRate, otherExpenses: totals.otherExpensesAmount
+      hubTotal: totals.hubTotal, motorOnlyTotal: totals.motorOnlyTotal, taxRate: totals.taxRate, otherExpenses: totals.otherExpensesAmount
     });
     options.types.forEach(t => summary.push({ label: `If all ${t}`, value: fmtMaybeRange(optionGrand[t].grandMin - discount, optionGrand[t].grandMax - discount) }));
   }
@@ -525,7 +575,8 @@ function finishModel(quote, cols, rows, highlights, summary, calculatedGrandTota
 export function invoiceFileName(quote, ext, docType = 'invoice') {
   const raw = String((quote && (quote.clientName || quote.quoteName)) || '');
   const name = raw.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+/, '') || 'Client';
-  return `${name}-${docType === 'quote' ? 'quote' : 'invoice'}-zebrascreensllc.${ext}`;
+  const kind = docType === 'quote' ? 'quote' : docType === 'paid' ? 'paid-invoice' : 'invoice';
+  return `${name}-${kind}-zebrascreensllc.${ext}`;
 }
 
 // Fetched once and reused: the invoice dialog preloads it so that, by the
@@ -533,6 +584,32 @@ export function invoiceFileName(quote, ext, docType = 'invoice') {
 // keeps the iPhone share sheet allowed to open). A failed fetch is forgotten
 // so the next try fetches again.
 let logoPromise = null;
+// The logo is fetched from the app's own files. With no signal at a client's
+// house that fetch failed, so "Create Invoice" / "Download Quote" failed too
+// (2026-12-16). Now: a copy is kept on the phone (localStorage) the first
+// time it loads, the app warms it up when it starts, and if there's still no
+// logo the file is made without it instead of failing.
+const LOGO_CACHE_KEY = 'zebraInvoiceLogo-v1';
+const bytesToBase64 = (buf) => {
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+};
+const base64ToBytes = (b64) => {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out.buffer;
+};
+function cachedLogo() {
+  try {
+    const b64 = typeof localStorage !== 'undefined' ? localStorage.getItem(LOGO_CACHE_KEY) : null;
+    return b64 ? base64ToBytes(b64) : null;
+  } catch (e) {
+    return null;
+  }
+}
 export function loadLogoBytes() {
   if (!logoPromise) {
     logoPromise = fetch(zebraLogoUrl)
@@ -540,9 +617,28 @@ export function loadLogoBytes() {
         if (!response.ok) throw new Error(`Logo request failed (${response.status})`);
         return response.arrayBuffer();
       })
-      .catch(err => { logoPromise = null; throw err; });
+      .then(buf => {
+        try { if (typeof localStorage !== 'undefined' && !localStorage.getItem(LOGO_CACHE_KEY)) localStorage.setItem(LOGO_CACHE_KEY, bytesToBase64(buf)); } catch (e) { /* storage full: still fine online */ }
+        return buf;
+      })
+      .catch(err => {
+        logoPromise = null;
+        const cached = cachedLogo();
+        if (cached) return cached;
+        throw err;
+      });
   }
   return logoPromise;
+}
+// For making a file: the logo, or null (the file is made without it) when
+// there is no signal and no copy on the phone yet.
+export async function logoBytesOrNull() {
+  try {
+    return await loadLogoBytes();
+  } catch (e) {
+    console.warn('Invoice logo unavailable (no signal?) - making the file without it.', e);
+    return null;
+  }
 }
 
 /**
@@ -568,7 +664,7 @@ export function buildInvoiceDocument(quote, options = {}, logoBytes) {
             width: { size: 60, type: WidthType.PERCENTAGE },
             borders: NO_BORDERS,
             children: [
-              new Paragraph({ children: [new ImageRun({ type: 'png', data: logoBytes, transformation: { width: 200, height: 59 } })] }),
+              ...(logoBytes ? [new Paragraph({ children: [new ImageRun({ type: 'png', data: logoBytes, transformation: { width: 200, height: 59 } })] })] : [new Paragraph({ children: [new TextRun({ text: INVOICE_BUSINESS.name || 'Zebra Screens & Rollers', bold: true, size: 32 })] })]),
               new Paragraph({ spacing: { before: 100 }, children: [new TextRun({ text: INVOICE_BUSINESS.tagline, italics: true, size: 20 })] }),
               new Paragraph({ children: [new TextRun({ text: INVOICE_BUSINESS.addressLine1, size: 18, color: '555555' })] }),
               new Paragraph({ children: [new TextRun({ text: INVOICE_BUSINESS.addressLine2, size: 18, color: '555555' })] }),
@@ -581,7 +677,16 @@ export function buildInvoiceDocument(quote, options = {}, logoBytes) {
             borders: NO_BORDERS,
             children: [
               new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: `${model.numberLabel}: ${model.invoiceNumber}`, bold: true, size: 20 })] }),
-              new Paragraph({ alignment: AlignmentType.RIGHT, spacing: { before: 60 }, children: [new TextRun({ text: `Date: ${model.dateText}`, bold: true, size: 20 })] })
+              new Paragraph({ alignment: AlignmentType.RIGHT, spacing: { before: 60 }, children: [new TextRun({ text: `Date: ${model.dateText}`, bold: true, size: 20 })] }),
+              ...(model.paid ? [
+                ...model.paidHeaderLines.map(line => new Paragraph({ alignment: AlignmentType.RIGHT, spacing: { before: 60 }, children: [new TextRun({ text: line, bold: true, size: 20, color: PAID_GREEN })] })),
+                new Paragraph({
+                  alignment: AlignmentType.RIGHT,
+                  spacing: { before: 160 },
+                  border: ['top', 'bottom', 'left', 'right'].reduce((b, side) => ({ ...b, [side]: { style: BorderStyle.SINGLE, size: 18, color: PAID_GREEN, space: 4 } }), {}),
+                  children: [new TextRun({ text: 'PAID IN FULL', bold: true, size: 36, color: PAID_GREEN })]
+                })
+              ] : [])
             ]
           })
         ]
@@ -660,7 +765,7 @@ export function buildInvoiceDocument(quote, options = {}, logoBytes) {
  * buildInvoiceDocument. options: { advanceAmount, discountAmount, columns }.
  */
 export async function generateInvoiceDocx(quote, options = {}) {
-  const logoBytes = await loadLogoBytes();
+  const logoBytes = await logoBytesOrNull();
   const doc = buildInvoiceDocument(quote, options, logoBytes);
   return Packer.toBlob(doc);
 }

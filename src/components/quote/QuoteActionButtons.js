@@ -5,6 +5,7 @@ import InvoiceDialog from './InvoiceDialog';
 import { isOptionRoom } from '../../utils/pricing';
 import { expandQuoteIntoRows } from '../../utils/measurementUtils';
 import { sheetToExcelBuffer } from '../../utils/xlsxExport';
+import { hasBadQty } from '../../utils/quoteGroups';
 
 // Extracted from QuoteDetailScreen.js (part of the same size-driven split
 // that pulled out CurrentPricingSection.js/PricingDetailsSection.js) - close
@@ -42,10 +43,41 @@ export default function QuoteActionButtons({
     alert(`You have unsaved changes on this quote. Tap "Save All Changes" first, then make the ${fileName}, so it shows the same prices as the screen.`);
     return true;
   };
+  // An older quote can have a motor/solar window with a blank or 0 quantity
+  // (marked "⚠️ fix" on screen). The screen charges no motor/solar for it but
+  // the invoice charged one, so the two Grand Totals differed (2026-12-16).
+  // Ask for the quantity first instead of guessing which one is right.
+  const stopIfBadQty = (fileName) => {
+    const bad = (selectedQuote.rooms || []).some(r => (r.windowGroups || []).some(g => hasBadQty(g) && (g.controlType === 'Motor' || g.solar)));
+    if (!bad) return false;
+    alert(`A motorized window on this quote has no proper quantity (marked "⚠️ fix"). Set its QTY with the pencil and tap "Save All Changes" first, then make the ${fileName}, so it charges the same motors as the screen.`);
+    return true;
+  };
   const [showInvoiceDialog, setShowInvoiceDialog] = useState(false);
   // Client QUOTE as PDF/Word (owner's request, 2026-11-24): the same sheet
   // as Create Invoice in kind="quote" mode.
   const [showQuoteDocDialog, setShowQuoteDocDialog] = useState(false);
+  const startInvoice = () => {
+    // Invoice (PDF or Word) matching the business's reference
+    // template - one line per window with the columns the owner
+    // picks, Motor/Solar/Hub as their own summary lines, then Total/
+    // Tax/Discount/Grand Total/Advance/Remaining Balance, then the
+    // fixed Terms & Conditions / Warranty Coverage pages.
+    if (stopIfUnsaved('invoice') || stopIfBadQty('invoice')) return;
+    const { hasRangePricing } = buildInvoiceLineItems(selectedQuote);
+    if (hasRangePricing) {
+      // Rooms still choosing between blind types (e.g. Roller vs Zebra) are
+      // the case most worth stopping on: the invoice would quietly quote
+      // the cheapest option as if it were final.
+      const undecided = (selectedQuote.rooms || []).some(isOptionRoom);
+      const extra = undecided ? '\n\nSome rooms are also still choosing between blind types - use "Client chose..." on the quote first if the client has decided.' : '';
+      if (!window.confirm(`Some windows still show an estimated price range (no exact fabric picked yet). The invoice will use the low end of that range for those windows.${extra}\n\nContinue anyway?`)) return;
+    }
+
+    // Columns, advance, discount and PDF-or-Word are all picked on
+    // one sheet (InvoiceDialog) instead of a chain of prompts.
+    setShowInvoiceDialog(true);
+  };
   return (
     <>
       {showInvoiceDialog && (
@@ -65,27 +97,7 @@ export default function QuoteActionButtons({
       </button>
 
       <button
-        onClick={async () => {
-          // Invoice (PDF or Word) matching the business's reference
-          // template - one line per window with the columns the owner
-          // picks, Motor/Solar/Hub as their own summary lines, then Total/
-          // Tax/Discount/Grand Total/Advance/Remaining Balance, then the
-          // fixed Terms & Conditions / Warranty Coverage pages.
-          if (stopIfUnsaved('invoice')) return;
-          const { hasRangePricing } = buildInvoiceLineItems(selectedQuote);
-          if (hasRangePricing) {
-            // Rooms still choosing between blind types (e.g. Roller vs Zebra) are
-            // the case most worth stopping on: the invoice would quietly quote
-            // the cheapest option as if it were final.
-            const undecided = (selectedQuote.rooms || []).some(isOptionRoom);
-            const extra = undecided ? '\n\nSome rooms are also still choosing between blind types - use "Client chose..." on the quote first if the client has decided.' : '';
-            if (!window.confirm(`Some windows still show an estimated price range (no exact fabric picked yet). The invoice will use the low end of that range for those windows.${extra}\n\nContinue anyway?`)) return;
-          }
-
-          // Columns, advance, discount and PDF-or-Word are all picked on
-          // one sheet (InvoiceDialog) instead of a chain of prompts.
-          setShowInvoiceDialog(true);
-        }}
+        onClick={startInvoice}
         style={{ width: '100%', padding: '12px', marginBottom: '12px', borderRadius: '8px', fontWeight: 'bold', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', fontSize: '14px', background: '#0e7490', color: '#fff', border: 'none', cursor: 'pointer' }}
       >
         🧾 Create Invoice (PDF or Word)
@@ -136,7 +148,7 @@ export default function QuoteActionButtons({
       {/* The quote as a client-ready PDF or Word file, styled like the
           invoice (no payment lines; ranges and Roller/Zebra options shown). */}
       <button
-        onClick={() => { if (!stopIfUnsaved('quote file')) setShowQuoteDocDialog(true); }}
+        onClick={() => { if (!stopIfUnsaved('quote file') && !stopIfBadQty('quote file')) setShowQuoteDocDialog(true); }}
         style={{ width: '100%', padding: '12px', marginBottom: '12px', borderRadius: '8px', fontWeight: 'bold', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', fontSize: '14px', background: '#9a3412', color: '#fff', border: 'none', cursor: 'pointer' }}
       >
         📄 Download Quote (PDF or Word)

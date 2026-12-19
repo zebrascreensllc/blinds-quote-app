@@ -2,6 +2,7 @@ import { PRICING_DATA } from '../data/pricingData';
 import { cassetteUpgradePerSqm } from './cassette';
 import { parseUnits } from './formatters';
 import { isSmallMotor, smallMotorClientCost, smallMotorSupplierCost } from './smallMotor';
+import { quoteMotorOnlyTotal, motorOnlySupplierTotal } from './motorOnly';
 
 // Width surcharge based on inches
 export const getWidthSurcharge = (width, pricing = null) => {
@@ -433,6 +434,15 @@ export const autoDetectBlindTypes = (fabricInput, fabricData = null) => {
 // isn't included on this quote. A price of exactly 0 means "complimentary"
 // (included but not charged) - callers that display this should check for
 // that explicitly rather than just hiding a $0 row.
+// How many motorized WINDOWS a room has (a group of 3 counts 3). One remote
+// per room is shared by them. This used to count window GROUPS, so a room with
+// one group of 6 motorized windows was costed 6 remotes in the internal
+// profit figures (Pricing Comparison, Statistics, Order Analysis) - 2026-12-16.
+// Client prices never used it (they exclude motor/remote).
+export const motorizedWindowsInRoom = (room) => (room?.windowGroups || [])
+  .filter(w => w.controlType === 'Motor')
+  .reduce((n, w) => n + (parseInt(w.quantity) || 1), 0);
+
 export const getHubTotal = (quote) => {
   const hub = quote?.hub;
   if (!hub || !hub.included) return 0;
@@ -461,7 +471,7 @@ export const computeQuoteFinancials = (quote) => {
       }
     }
 
-    const motorizedCount = room.windowGroups.filter(w => w.controlType === 'Motor').length;
+    const motorizedCount = motorizedWindowsInRoom(room);
 
     room.windowGroups.forEach((group, groupIdx) => {
       const qty = parseInt(group.quantity) || 0;
@@ -516,6 +526,10 @@ export const computeQuoteFinancials = (quote) => {
   // added to revenue/profit, never to appGeneratedCosts - fabricating a
   // supplier cost would be worse than omitting one.
   const hubTotal = getHubTotal(quote);
+  // Motor-only items (no blinds): charged qty x price; their supplier cost
+  // (assumed, see motorOnly.js) goes in with the other motor costs.
+  const motorOnlyTotal = quoteMotorOnlyTotal(quote);
+  motorSupplierCost += motorOnlySupplierTotal(quote.motorOnlyItems, storedPricing);
 
   const appGeneratedCosts = {
     fabric: fabricCost,
@@ -532,13 +546,14 @@ export const computeQuoteFinancials = (quote) => {
     // no tax) - uses the MIN side of any still-ranged pricing, matching how
     // the rest of the app treats an un-resolved range as its conservative
     // low end.
-    revenueSubtotal: totalMin + motorGrandTotal + solarGrandTotal + hubTotal,
-    revenueSubtotalMax: totalMax + motorGrandTotal + solarGrandTotal + hubTotal,
-    appEstimatedProfit: (totalMin + motorGrandTotal + solarGrandTotal + hubTotal) - appGeneratedCosts.total,
+    revenueSubtotal: totalMin + motorGrandTotal + solarGrandTotal + hubTotal + motorOnlyTotal,
+    revenueSubtotalMax: totalMax + motorGrandTotal + solarGrandTotal + hubTotal + motorOnlyTotal,
+    appEstimatedProfit: (totalMin + motorGrandTotal + solarGrandTotal + hubTotal + motorOnlyTotal) - appGeneratedCosts.total,
     motorCount,
     smallMotorCount,
     solarCount,
-    hubTotal
+    hubTotal,
+    motorOnlyTotal
   };
 };
 
@@ -598,7 +613,7 @@ export const estimateOptionTotals = (rooms, getOverride, storedPricing) => {
       const detected = getBlindTypeFromFabric(fabricNum, fabricData);
       if (detected) { actualBlindType = detected; break; }
     }
-    const motorizedCount = room.windowGroups.filter(w => w.controlType === 'Motor').length;
+    const motorizedCount = motorizedWindowsInRoom(room);
     const roomIsOption = isOptionRoom(room);
 
     room.windowGroups.forEach((group, groupIdx) => {
@@ -641,10 +656,10 @@ export const estimateOptionTotals = (rooms, getOverride, storedPricing) => {
  * screen does: tax applies to windows + motor + solar + hub; other expenses go
  * on after tax.
  */
-export const optionGrandTotals = (options, { motorGrandTotal = 0, smallMotorGrandTotal = 0, solarGrandTotal = 0, hubTotal = 0, taxRate = 0, otherExpenses = 0 }) => {
+export const optionGrandTotals = (options, { motorGrandTotal = 0, smallMotorGrandTotal = 0, solarGrandTotal = 0, hubTotal = 0, motorOnlyTotal = 0, taxRate = 0, otherExpenses = 0 }) => {
   const out = {};
   options.types.forEach(t => {
-    const addOns = motorGrandTotal + smallMotorGrandTotal + solarGrandTotal + hubTotal;
+    const addOns = motorGrandTotal + smallMotorGrandTotal + solarGrandTotal + hubTotal + motorOnlyTotal;
     const subtotalMin = options.byType[t].windowMin + addOns;
     const subtotalMax = options.byType[t].windowMax + addOns;
     out[t] = {

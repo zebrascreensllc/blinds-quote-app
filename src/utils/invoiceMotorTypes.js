@@ -17,10 +17,11 @@
 //   vs Manual. If the sheet says Motor but the quote still says Manual (the
 //   quote wasn't regenerated), the invoice keeps the quote's own word, so the
 //   label never contradicts the price on that line.
-import { isManualMotor, MANUAL_CUSTOM_MOTOR, motorDisplay } from './measurementUtils';
+import { isManualMotor, MANUAL_CUSTOM_MOTOR, CORDLESS_MOTOR, motorDisplay } from './measurementUtils';
 import { resolveSheetQuote, moveRowsToVersion } from './sheetToQuote';
 import { parseUnits } from './formatters';
 import { isSmallMotor, SMALL_MOTOR_SHEET_TYPE, SMALL_MOTOR_INVOICE_LABEL } from './smallMotor';
+import { quoteMotorOnlyItems, isMotorOnlyKind, motorOnlyKindFromSheetType, MOTOR_ONLY_BLIND_TYPE } from './motorOnly';
 
 const lineageOf = q => (q && (q.lineageId || q.id)) || null;
 
@@ -120,7 +121,10 @@ export function invoiceMotorLabels(quote, sheets, quotes) {
     // contradicts the price.
     const agreeing = (byKey[key] || [])
       .filter(r => r.motor && isManualMotor(r.motor) !== isMotor)
-      .filter(r => !isMotor || (r.motor === SMALL_MOTOR_SHEET_TYPE) === small);
+      .filter(r => !isMotor || (r.motor === SMALL_MOTOR_SHEET_TYPE) === small)
+      // Cordless the same way: a "Cordless" label only on a window the quote
+      // charges as Cordless, and a Cordless window never shows a chain label.
+      .filter(r => isMotor || (r.motor === CORDLESS_MOTOR) === (group.controlType === 'Cordless'));
     // The remote each motorized window is on, in the same sheet order as the
     // labels (owner's request, 2026-12-10: the client sees how many remotes
     // and which channel). Only for windows the quote charges as a motor.
@@ -133,5 +137,27 @@ export function invoiceMotorLabels(quote, sheets, quotes) {
     labels[key] = list;
     count += Math.min(list.length, parseInt(group.quantity) || 1);
   }));
+  // Motors sold with no blind: their sheet rows carry the remote too. Keyed
+  // `mo_${itemIdx}` (same key the invoice gives those lines). A row made from
+  // this quote is matched by its item number; any other motor-only row (an
+  // older version, a Start blank sheet) by motor kind + location, in order.
+  const moRows = found.rows.filter(r => r && r.motorOnly);
+  const used = new Set();
+  const placeOf = (loc) => { const t = String(loc ?? '').trim().toLowerCase(); return t === MOTOR_ONLY_BLIND_TYPE.toLowerCase() ? '' : t; };
+  const kindOf = (r) => (isMotorOnlyKind(r.motorOnly) ? r.motorOnly : motorOnlyKindFromSheetType(r.motor));
+  quoteMotorOnlyItems(quote).forEach((item, itemIdx) => {
+    const linked = moRows.filter(r => !used.has(r) && r.sourceQuoteId === quote.id && r.sourceMotorOnlyIdx === itemIdx);
+    linked.forEach(r => used.add(r));
+    const picked = [...linked];
+    moRows.forEach(r => {
+      if (picked.length >= item.quantity || used.has(r)) return;
+      if (r.sourceQuoteId === quote.id && r.sourceMotorOnlyIdx != null) return; // belongs to another item
+      if (kindOf(r) !== item.kind || placeOf(r.locationBase) !== placeOf(item.location)) return;
+      used.add(r);
+      picked.push(r);
+    });
+    const r = picked.slice(0, item.quantity).map(remoteOfRow);
+    if (r.some(Boolean)) remotes[`mo_${itemIdx}`] = r;
+  });
   return { labels, count, remotes, sheetId: found.sheet.id };
 }

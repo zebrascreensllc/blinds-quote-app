@@ -20,6 +20,8 @@ import {
   EXTENDED_BRACKETS_MOUNT,
   parseBracketCount,
   createBlankMeasurementRow,
+  createMotorOnlyRow,
+  isMotorOnlyRow,
   recomputeLocationIndices,
   collectSheetExportProblems
 } from '../utils/measurementUtils';
@@ -51,7 +53,7 @@ const exportFileLabel = (sheet) => (sheet.clientNames?.length ? sheet.clientName
 // field (fabric/motor/solar/remote/cassette/mount) in that order, then a
 // review table, matching what was asked for instead of the original's
 // per-row accordion with every field editable in place.
-export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFromSheet }) {
+export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFromSheet, saveSheetToQuote }) {
   const [sheets, setSheets] = useState([]);
   const [hasLoaded, setHasLoaded] = useState(false);
   // ✅ NEW: a real report of "Loading your measurement sheets..." sometimes
@@ -349,6 +351,22 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
     setExpandedRowId(newRow.id);
   };
 
+  // A motor sold with no blind (motor-only order). Same shape as a window row,
+  // so remotes and exports treat it like any motor; no size/fabric needed.
+  const addMotorOnlyRow = () => {
+    if (!activeSheet) return;
+    const lastRow = activeSheet.rows[activeSheet.rows.length - 1];
+    const newRow = createMotorOnlyRow({
+      clientName: activeSheet.clientNames?.[0] || lastRow?.clientName || ''
+    });
+    updateActiveSheet(sheet => ({
+      ...sheet,
+      rows: recomputeLocationIndices([...sheet.rows, newRow]),
+      updatedDate: new Date().toISOString()
+    }));
+    setExpandedRowId(newRow.id);
+  };
+
   // ---- Renaming a window's Location - unlike updateRow's generic patch,
   // this also recomputes locationIndex/totalInLocation across the WHOLE
   // sheet, since renaming one row changes the numbering of every sibling
@@ -447,7 +465,8 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
   // ---- Bulk fabric tool ----
   const applyBulkFabric = () => {
     if (!activeSheet) return;
-    const value = bulkFabricInput.trim();
+    // Supplier fabric numbers are upper case ("83003l" -> "83003L").
+    const value = bulkFabricInput.trim().toUpperCase();
     if (!value) { alert('Enter a fabric number first.'); return; }
     if (fabricSelectedRowIds.size === 0) { alert('Select at least one window first.'); return; }
 
@@ -484,7 +503,7 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
     // confirm-anyway path above) leaves the row's existing Blind Type alone
     // rather than guessing.
     const detectedType = getBlindTypeFromFabric(value, PRICING_DATA);
-    const newRows = activeSheet.rows.map(r => (fabricSelectedRowIds.has(r.id) ? { ...r, fabricNumber: value, blindType: detectedType || r.blindType } : r));
+    const newRows = activeSheet.rows.map(r => (fabricSelectedRowIds.has(r.id) && !isMotorOnlyRow(r) ? { ...r, fabricNumber: value, blindType: detectedType || r.blindType } : r));
     updateActiveSheet(sheet => ({ ...sheet, rows: newRows, updatedDate: new Date().toISOString() }));
     const count = fabricSelectedRowIds.size;
     setFabricSelectedRowIds(new Set());
@@ -513,7 +532,7 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
     if (isCustomMotor(bulkMotorValue) && !bulkMotorCustomText.trim()) { alert(bulkMotorValue === 'Custom' ? 'Type the custom motor type first.' : 'Type the manual detail first (e.g. chain 6ft).'); return; }
 
     const newRows = activeSheet.rows.map(r => {
-      if (!motorSelectedRowIds.has(r.id)) return r;
+      if (!motorSelectedRowIds.has(r.id) || isMotorOnlyRow(r)) return r;
       const patch = { motor: bulkMotorValue };
       if (isManualMotor(bulkMotorValue)) {
         patch.solar = false;
@@ -548,7 +567,7 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
     if (!activeSheet) return;
     if (solarSelectedRowIds.size === 0) { alert('Select at least one motorized window first.'); return; }
 
-    const newRows = activeSheet.rows.map(r => (solarSelectedRowIds.has(r.id) ? { ...r, solar: bulkSolarValue } : r));
+    const newRows = activeSheet.rows.map(r => (solarSelectedRowIds.has(r.id) && !isMotorOnlyRow(r) ? { ...r, solar: bulkSolarValue } : r));
     updateActiveSheet(sheet => ({ ...sheet, rows: newRows, updatedDate: new Date().toISOString() }));
     const count = solarSelectedRowIds.size;
     setSolarSelectedRowIds(new Set());
@@ -660,7 +679,7 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
     if (bulkCassetteValue === 'Custom' && !bulkCassetteCustomText.trim()) { alert('Describe the custom cassette first.'); return; }
 
     const newRows = activeSheet.rows.map(r => {
-      if (!cassetteSelectedRowIds.has(r.id)) return r;
+      if (!cassetteSelectedRowIds.has(r.id) || isMotorOnlyRow(r)) return r;
       return {
         ...r,
         cassette: bulkCassetteValue,
@@ -685,7 +704,7 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
 
     const effectiveMount = bulkMountValue === 'Custom' ? bulkMountCustomText.trim() : bulkMountValue;
     // Any other mount clears the bracket count so a stale number can't follow the window.
-    const newRows = activeSheet.rows.map(r => (mountSelectedRowIds.has(r.id) ? { ...r, mount: effectiveMount, extendedBrackets: brackets } : r));
+    const newRows = activeSheet.rows.map(r => (mountSelectedRowIds.has(r.id) && !isMotorOnlyRow(r) ? { ...r, mount: effectiveMount, extendedBrackets: brackets } : r));
     updateActiveSheet(sheet => ({ ...sheet, rows: newRows, updatedDate: new Date().toISOString() }));
     const count = mountSelectedRowIds.size;
     setMountSelectedRowIds(new Set());
@@ -877,11 +896,13 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
       activeSheet={activeSheet}
       onBack={() => setScreen('list')}
       generateQuoteFromSheet={generateQuoteFromSheet}
+      saveSheetToQuote={saveSheetToQuote}
       syncStatus={syncStatus}
       updateActiveSheet={updateActiveSheet}
       updateRow={updateRow}
       updateRowLocation={updateRowLocation}
       addWindowRow={addWindowRow}
+      addMotorOnlyRow={addMotorOnlyRow}
       deleteWindowRow={deleteWindowRow}
       moveWindowRow={moveWindowRow}
       remoteLabels={remoteLabels}

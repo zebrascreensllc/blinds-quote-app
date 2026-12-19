@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { buildInvoiceModel, loadLogoBytes } from './invoiceExport';
+import { buildInvoiceModel, logoBytesOrNull } from './invoiceExport';
+import { PAID_GREEN } from './paidInvoice';
 import { INVOICE_BUSINESS, TERMS_AND_CONDITIONS, WARRANTY_SUMMARY, WARRANTY_SECTIONS } from './invoiceContent';
 
 // PDF version of the invoice. It prints exactly what the Word invoice
@@ -48,12 +49,37 @@ export function buildInvoicePdf(quote, options = {}, logoBytes) {
   let y = PAGE_MARGIN;
   if (logoBytes) {
     doc.addImage(new Uint8Array(logoBytes), 'PNG', PAGE_MARGIN, y, LOGO_WIDTH, LOGO_HEIGHT, 'zebra-logo');
+  } else {
+    // No logo on this phone yet and no signal: the business name instead.
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(18);
+    doc.setTextColor(0, 0, 0);
+    doc.text(INVOICE_BUSINESS.name, PAGE_MARGIN, y + 28);
   }
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.setTextColor(0, 0, 0);
   doc.text(`${model.numberLabel}: ${model.invoiceNumber}`, pageWidth - PAGE_MARGIN, y + 10, { align: 'right' });
   doc.text(`Date: ${model.dateText}`, pageWidth - PAGE_MARGIN, y + 26, { align: 'right' });
+  // Paid in full (utils/paidInvoice.js): a "Paid on" line and a
+  // green PAID IN FULL stamp on the right, above Bill To.
+  if (model.paid) {
+    const green = hexToRgb(PAID_GREEN);
+    doc.setTextColor(...green);
+    model.paidHeaderLines.forEach((line, i) => doc.text(line, pageWidth - PAGE_MARGIN, y + 42 + i * 16, { align: 'right' }));
+    const stampTop = y + 42 + model.paidHeaderLines.length * 16;
+    doc.setFontSize(20);
+    const stampText = 'PAID IN FULL';
+    const stampW = doc.getTextWidth(stampText) + 20;
+    const stampH = 30;
+    doc.setDrawColor(...green);
+    doc.setLineWidth(2);
+    doc.roundedRect(pageWidth - PAGE_MARGIN - stampW, stampTop, stampW, stampH, 4, 4, 'S');
+    doc.text(stampText, pageWidth - PAGE_MARGIN - stampW / 2, stampTop + 21, { align: 'center' });
+    doc.setLineWidth(0.5);
+    doc.setFontSize(10);
+    doc.setTextColor(0, 0, 0);
+  }
 
   y += LOGO_HEIGHT + 16;
   doc.setFont('helvetica', 'italic');
@@ -170,7 +196,7 @@ export function buildInvoicePdf(quote, options = {}, logoBytes) {
     });
   }
 
-  // Quote only: a short italic note per line (estimate ranges, options).
+  // Short italic notes (quote: estimate ranges, options; paid invoice: thank you).
   if (model.notes.length) {
     let noteY = doc.lastAutoTable.finalY + (model.highlightKey.length ? 32 : 16);
     doc.setFont('helvetica', 'italic');
@@ -253,7 +279,7 @@ export function buildInvoicePdf(quote, options = {}, logoBytes) {
  * options: { advanceAmount, discountAmount, columns }.
  */
 export async function generateInvoicePdf(quote, options = {}) {
-  const logoBytes = await loadLogoBytes();
+  const logoBytes = await logoBytesOrNull();
   const doc = buildInvoicePdf(quote, options, logoBytes);
   return doc.output('blob');
 }
