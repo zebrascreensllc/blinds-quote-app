@@ -137,7 +137,10 @@ describe('invoice and quote document', () => {
     const doc = buildInvoiceModel(q, { docType: 'quote', columns: COLS });
     expect(doc.summary.find(s => s.label === 'Grand Total').value).toBe(`$${grand.toFixed(2)}`);
     // No Unit Price column: just the grand total.
-    expect(buildInvoiceModel(q, { columns: ['itemNo', 'location'] }).summary[0].value).toBe(`$${grand.toFixed(2)}`);
+    // (after the "Remotes included" count - motors need remotes, 2026-12-10)
+    const short = buildInvoiceModel(q, { columns: ['itemNo', 'location'] }).summary;
+    expect(short.map(r => r.label)).toEqual(['Remotes included', 'Grand Total', 'Advance Payment', 'Remaining Balance']);
+    expect(short[1].value).toBe(`$${grand.toFixed(2)}`);
   });
   test('quote document option lines include the motors (option total = chosen quote total)', () => {
     const q = quoteWith();
