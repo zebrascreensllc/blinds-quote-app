@@ -12,5 +12,16 @@ service cloud.firestore {
     match /users/{userId}/{document=**} {
       allow read, write: if request.auth != null && request.auth.uid == userId;
     }
+
+    // Website "Our Work" photos (added in the app's Website Photos screen).
+    // Anyone may READ these two collections, so the public website can show
+    // them. Writing is still owner-only (the rule above). Nothing else under
+    // users/{uid} is readable by the public.
+    match /users/{userId}/sitePhotos/{photoId} {
+      allow read: if true;
+    }
+    match /users/{userId}/sitePhotoFull/{photoId} {
+      allow read: if true;
+    }
   }
 }

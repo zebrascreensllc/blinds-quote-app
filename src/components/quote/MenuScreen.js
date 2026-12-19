@@ -1,5 +1,5 @@
 import React from 'react';
-import { Search, BarChart3, ClipboardList, Layers, ListPlus } from 'lucide-react';
+import { Search, BarChart3, ClipboardList, Layers, ListPlus, Image as ImageIcon } from 'lucide-react';
 
 // Top-level menu - relocated from App.js's renderMenu with no logic changes,
 // same as the SupplierMeasurements screen split: same variable names, now
@@ -85,6 +85,19 @@ export default function MenuScreen({ onLogout, quotes, resetForm, setCurrentView
               <div style={{ flex: 1 }}>
                 <h3 style={{ fontSize: '20px', fontWeight: 'bold', color: '#fff', marginBottom: '4px' }}>Order Analysis</h3>
                 <p style={{ color: '#aaa', fontSize: '14px' }}>Supplier actual cost vs app estimate, per order</p>
+              </div>
+              <div style={{ fontSize: '24px', color: '#666' }}>→</div>
+            </div>
+          </button>
+
+          <button onClick={() => setCurrentView('websitePhotos')} style={{ background: 'linear-gradient(135deg, #2a2a2a 0%, #3a3a3a 100%)', border: '1px solid #d4af37', borderRadius: '8px', padding: '24px', textAlign: 'left', cursor: 'pointer', transition: 'all 0.3s' }} onMouseEnter={e => e.target.style.boxShadow = '0 20px 25px rgba(0,0,0,0.5)'} onMouseLeave={e => e.target.style.boxShadow = 'none'}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+              <div style={{ padding: '16px', borderRadius: '50%', background: '#d4af37', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <ImageIcon size={28} color="#000" />
+              </div>
+              <div style={{ flex: 1 }}>
+                <h3 style={{ fontSize: '20px', fontWeight: 'bold', color: '#fff', marginBottom: '4px' }}>Website Photos</h3>
+                <p style={{ color: '#aaa', fontSize: '14px' }}>Add photos of your work to your website</p>
               </div>
               <div style={{ fontSize: '24px', color: '#666' }}>→</div>
             </div>

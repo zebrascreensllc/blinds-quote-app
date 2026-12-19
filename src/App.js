@@ -17,6 +17,7 @@ import { parseUnits, formatMoney } from './utils/formatters';
 import BulkMeasurements from './components/BulkMeasurements';
 import OrderAnalysis from './components/OrderAnalysis';
 import MenuScreen from './components/quote/MenuScreen';
+import WebsitePhotos from './components/WebsitePhotos';
 import HistoryScreen from './components/quote/HistoryScreen';
 import StatisticsScreen from './components/quote/StatisticsScreen';
 import BulkQuoteFormScreen from './components/quote/BulkQuoteFormScreen';
@@ -1253,6 +1254,7 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
       {currentView === 'statistics' && <StatisticsScreen quotes={quotes} setCurrentView={setCurrentView} uid={uid} />}
       {currentView === 'bulkMeasurements' && <BulkMeasurements quotes={quotes} onBack={() => setCurrentView('menu')} uid={uid} generateQuoteFromSheet={generateQuoteFromSheet} saveSheetToQuote={saveSheetToQuote} />}
       {currentView === 'analysis' && <OrderAnalysis quotes={quotes} onBack={() => setCurrentView('menu')} uid={uid} />}
+      {currentView === 'websitePhotos' && <WebsitePhotos onBack={() => setCurrentView('menu')} uid={uid} />}
     </div>
   );
 }

@@ -211,6 +211,12 @@ src/
 
 ---
 
+## Public website (website/) and Website Photos (2026-12-19)
+
+`website/` is the business's public site: plain static HTML/CSS/JS, no build, hosted free (Cloudflare Pages, root dir `website`). It does not touch the app build. Read `website/README.md` first. Contact form = WhatsApp/text link with the enquiry typed in + an email copy via FormSubmit (`js/config.js`). "Our Work" photos come from the app's **Website Photos** screen (`components/WebsitePhotos.js`, `utils/sitePhotos.js`, `services/sitePhotoSync.js`): two docs per photo, `sitePhotos` (preview, listed) and `sitePhotoFull` (full picture); add = full first then preview, delete = preview first then full, so the site never lists a photo without its picture. `firestore.rules` makes ONLY those two collections publicly readable. Blind-type ids must match in `utils/sitePhotos.js` and `website/js/gallery-data.js` (a test checks). Tests: `src/utils/sitePhotos.test.js`, `node --test website/tests/*.test.js`.
+
+---
+
 ## Pricing model (utils/pricing.js)
 
 Core formula per window group: `cost (fabric+shipping+misc) + PROFIT_PER_WINDOW + width/height surcharge`, then motor/solar/tax layered on top. Key constants (in `getPricingSnapshot()`, `utils/constants.js`):
