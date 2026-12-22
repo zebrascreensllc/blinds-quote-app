@@ -8,7 +8,8 @@ import { findRestartedVersionChains } from './utils/quoteLineage';
 import { buildRoomsFromSheet, resolveSheetQuote } from './utils/sheetToQuote';
 import { prepareQuoteSave, buildQuoteData, sanitizeHub } from './utils/quoteSave';
 import { planSheetInvoice, sheetVersionFormData } from './utils/sheetInvoice';
-import { sanitizeMotorOnlyItems, newMotorOnlyItem } from './utils/motorOnly';
+import { sanitizeMotorOnlyItems } from './utils/motorOnly';
+import { duplicateFormData, sanitizeQuoteRooms } from './utils/duplicateQuote';
 import { parseUnits, formatMoney } from './utils/formatters';
 
 // ✅ NEW (Phase 2): Supplier Measurements - fully isolated feature, own files,
@@ -834,54 +835,6 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
     try { localStorage.removeItem(`blindsQuoteDraft_${uid}`); } catch (e) { /* ignore */ }
   };
 
-  // Normalizes a quote's rooms into the shape the form expects, filling in
-  // any fields missing from older/incomplete data. Shared by loadQuoteForEdit
-  // (editing this exact quote) and duplicateQuote (cloning it into a new one)
-  // so the two can never drift into handling old data differently.
-  const sanitizeQuoteRooms = (rooms) => {
-    const sanitized = (rooms || []).map(room => ({
-      ...room,
-      id: room.id || 1,
-      name: room.name || '',
-      fabricInput: room.fabricInput || '',
-      blindTypes: Array.isArray(room.blindTypes) ? room.blindTypes : ['Roller'],
-      windowGroups: (room.windowGroups || []).map(g => ({
-        ...g,
-        id: g.id || 1,
-        quantity: g.quantity || '',
-        width: g.width || '',
-        height: g.height || '',
-        controlType: g.controlType || 'Manual',
-        // Small motor (2026-11-26); older quotes have none = regular motor.
-        motorSize: g.motorSize || '',
-        solar: g.solar || false,
-        mount: g.mount || 'Inside',
-        surchargeOverride: g.surchargeOverride !== undefined ? g.surchargeOverride : null,
-        // Quotes saved before the cassette option have none: '' = Standard.
-        cassette: g.cassette || '',
-        cassetteCustomText: g.cassetteCustomText || ''
-      }))
-    }));
-    return sanitized.length > 0 ? sanitized : [{
-      id: 1,
-      name: '',
-      fabricInput: '',
-      blindTypes: ['Roller'],
-      windowGroups: [{
-        id: 1,
-        quantity: '',
-        width: '',
-        height: '',
-        controlType: 'Manual',
-        solar: false,
-        mount: 'Inside',
-        surchargeOverride: null,
-        cassette: '',
-        cassetteCustomText: ''
-      }]
-    }];
-  };
-
   // Normalizes hub - older quotes saved before this field existed just
   // won't have it at all, so this fills in the same default a brand new
   // quote starts with rather than leaving it undefined.
@@ -914,33 +867,23 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
     }
   };
 
-  // ✅ NEW: clones an existing quote's client info + rooms into a fresh
-  // Quote Create draft - a brand new quote (own lineageId, v1), not a new
-  // version of the original. Handy for a repeat client or a similar job
-  // instead of rebuilding the room/fabric setup from scratch. editingQuote
-  // stays null so generateQuote treats this as a new quote, and the date
-  // resets to today rather than carrying over the original's date.
-  const duplicateQuote = (quote) => {
+  // Clones an existing quote into a fresh Quote Create draft - a brand new
+  // quote (own lineageId, v1), not a new version. client = the new client's
+  // details typed in the Duplicate box, or null to keep the same client (see
+  // utils/duplicateQuote.js). editingQuote stays null so generateQuote treats
+  // this as a new quote.
+  const duplicateQuote = (quote, client = null) => {
     try {
-      loadIntoForm({
-        clientName: quote.clientName || '',
-        clientPhone: quote.clientPhone || '',
-        location: quote.location || '',
-        date: new Date().toISOString().split('T')[0],
-        hub: sanitizeHub(quote.hub),
-        // A motor-only order is part of the job itself (like its windows), so
-        // a duplicate keeps it - with fresh ids.
-        motorOnlyItems: sanitizeMotorOnlyItems(quote.motorOnlyItems).map(it => ({ ...it, id: newMotorOnlyItem(it.kind).id })),
-        // Deliberately NOT carried forward - same reasoning as editedPrices
-        // never carrying to a duplicate (see the doc comment above): a charge
-        // specific to the original job (e.g. old blind removal) shouldn't
-        // silently reappear on an unrelated new one.
-        otherExpensesAmount: 0,
-        otherExpensesLabel: '',
-        rooms: sanitizeQuoteRooms(quote.rooms)
-      });
+      const data = duplicateFormData(quote, client);
+      loadIntoForm(data);
+      // A new client's typed details are real work: compare the draft with
+      // the form before they were typed, so they survive the app closing.
+      if (client) draftBaselineRef.current = JSON.stringify(duplicateFormData(quote, {}));
       setEditingQuote(null);
       setCurrentView('bulkQuote');
+      // The Duplicate button is at the bottom of a long page; start the form at
+      // the top, where the client's details are.
+      window.scrollTo(0, 0);
     } catch (error) {
       console.error('Error duplicating quote:', error);
       alert('❌ Error duplicating quote. Please try again.');

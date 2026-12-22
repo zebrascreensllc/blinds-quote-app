@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Copy, Check, Edit2, Trash2, Share2, Files, Archive } from 'lucide-react';
 import { buildInvoiceLineItems } from '../../utils/invoiceExport';
 import InvoiceDialog from './InvoiceDialog';
+import DuplicateDialog from './DuplicateDialog';
 import { isOptionRoom } from '../../utils/pricing';
 import { expandQuoteIntoRows } from '../../utils/measurementUtils';
 import { sheetToExcelBuffer } from '../../utils/xlsxExport';
@@ -57,6 +58,7 @@ export default function QuoteActionButtons({
   // Client QUOTE as PDF/Word (owner's request, 2026-11-24): the same sheet
   // as Create Invoice in kind="quote" mode.
   const [showQuoteDocDialog, setShowQuoteDocDialog] = useState(false);
+  const [showDuplicateDialog, setShowDuplicateDialog] = useState(false);
   const startInvoice = () => {
     // Invoice (PDF or Word) matching the business's reference
     // template - one line per window with the columns the owner
@@ -85,6 +87,9 @@ export default function QuoteActionButtons({
       )}
       {showQuoteDocDialog && (
         <InvoiceDialog kind="quote" quote={selectedQuote} quotes={quotes} uid={uid} grandMin={grandMin} onClose={() => setShowQuoteDocDialog(false)} />
+      )}
+      {showDuplicateDialog && (
+        <DuplicateDialog quote={selectedQuote} onClose={() => setShowDuplicateDialog(false)} onContinue={(client) => duplicateQuote(selectedQuote, client)} />
       )}
       {/* The client said yes: counts as an order in Statistics. */}
       <button
@@ -207,11 +212,10 @@ export default function QuoteActionButtons({
           Edit
         </button>
 
-        {/* ✅ NEW: clones this quote's client info + rooms into a fresh
-            Quote Create draft - a new quote, not a new version of this
-            one. Handy for a repeat client or a similar job. */}
+        {/* A new, separate quote from this one's windows - for another
+            client (same plan house) or the same one; DuplicateDialog asks. */}
         <button
-          onClick={() => { if (confirmLeave('duplicate this quote')) duplicateQuote(selectedQuote); }}
+          onClick={() => { if (confirmLeave('duplicate this quote')) setShowDuplicateDialog(true); }}
           title="Start a brand new, separate quote using this one's rooms as a starting point"
           style={{ flex: '1 1 90px', paddingTop: '12px', paddingBottom: '12px', paddingLeft: '16px', paddingRight: '16px', borderRadius: '8px', fontWeight: 'bold', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', background: '#444', color: '#fff', border: 'none', cursor: 'pointer' }}
         >
