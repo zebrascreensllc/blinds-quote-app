@@ -3,6 +3,7 @@ import { hasHandSetPrices } from '../../utils/duplicateQuote';
 
 // "Duplicate" (2026-12-22): who is the new quote for? Another client (same
 // plan house, only the client details differ) or the same client again.
+// "Copy the same prices" keeps the original's prices; not ticked = new prices.
 // Nothing is saved here - Continue opens the Quote Create form filled in.
 const inputStyle = { width: '100%', padding: '12px', borderRadius: '8px', fontSize: '16px', background: '#1a1a1a', border: '1px solid #555', color: 'white', boxSizing: 'border-box' };
 const labelStyle = { fontSize: '13px', color: '#bbb', display: 'block', margin: '12px 0 4px' };
@@ -12,13 +13,15 @@ export default function DuplicateDialog({ quote, onClose, onContinue }) {
   const [clientName, setClientName] = useState('');
   const [clientPhone, setClientPhone] = useState('');
   const [location, setLocation] = useState('');
+  const [copyPrices, setCopyPrices] = useState(false);
+  const custom = hasHandSetPrices(quote);
   const [nameMissing, setNameMissing] = useState(false);
 
   const submit = (e) => {
     e.preventDefault();
-    if (sameClient) { onContinue(null); return; }
+    if (sameClient) { onContinue(null, copyPrices); return; }
     if (!clientName.trim()) { setNameMissing(true); return; }
-    onContinue({ clientName: clientName.trim(), clientPhone: clientPhone.trim(), location: location.trim() });
+    onContinue({ clientName: clientName.trim(), clientPhone: clientPhone.trim(), location: location.trim() }, copyPrices);
   };
 
   const choice = (same, text) => (
@@ -64,11 +67,17 @@ export default function DuplicateDialog({ quote, onClose, onContinue }) {
           </>
         )}
 
-        <p style={{ fontSize: '13px', color: hasHandSetPrices(quote) ? '#fbbf24' : '#999', margin: '14px 0' }}>
-          {hasHandSetPrices(quote)
-            ? 'This quote has custom prices or extra charges you added. They are not copied: the new quote uses your standard prices, so its total can be different.'
-            : 'The new quote uses your standard prices.'}
-        </p>
+        <label style={{ display: 'flex', alignItems: 'flex-start', gap: '12px', margin: '16px 0', padding: '12px', borderRadius: '8px', background: copyPrices ? '#1a3a2a' : '#1a1a1a', border: `1px solid ${copyPrices ? '#4ade80' : '#555'}`, cursor: 'pointer' }}>
+          <input type="checkbox" checked={copyPrices} onChange={e => setCopyPrices(e.target.checked)} style={{ width: '22px', height: '22px', flexShrink: 0, margin: 0, cursor: 'pointer' }} />
+          <span>
+            <span style={{ display: 'block', color: '#fff', fontSize: '15px', fontWeight: 'bold' }}>Copy the same prices</span>
+            <span style={{ display: 'block', color: !copyPrices && custom ? '#fbbf24' : '#bbb', fontSize: '13px', marginTop: '4px' }}>
+              {copyPrices
+                ? `Same prices as the original${custom ? ', including your custom prices and extra charges' : ''}.`
+                : `Not ticked: new prices from your standard price list.${custom ? ' The custom prices and extra charges on this quote are left out.' : ''}`}
+            </span>
+          </span>
+        </label>
         <button type="submit" style={{ width: '100%', padding: '14px', borderRadius: '8px', fontWeight: 'bold', fontSize: '16px', background: '#d4af37', color: '#000', border: 'none', cursor: 'pointer' }}>
           Continue
         </button>

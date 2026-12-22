@@ -41,8 +41,12 @@ export const isBlankGroup = (group) =>
  * Returns { rooms, keyMap, removedGroups, removedRooms } where keyMap maps the
  * OLD price key (room.id + original position) of every KEPT group to its NEW
  * key. Removed groups/rooms are absent from keyMap.
+ * options.onlyTagged: for a form where every saved window is tagged (Edit,
+ * Duplicate with the same prices), an untagged window is always a new one, even
+ * in a room with no tags at all - a new room can reuse a deleted room's id and
+ * used to take over that room's saved price (2026-12-22).
  */
-export function pruneRooms(rooms, shouldDropGroup) {
+export function pruneRooms(rooms, shouldDropGroup, { onlyTagged = false } = {}) {
   const keyMap = {};
   const keyTargets = {}; // OLD key -> every NEW key that came from it (see remapPriceKeysMulti)
   let removedGroups = 0;
@@ -55,7 +59,7 @@ export function pruneRooms(rooms, shouldDropGroup) {
     // In a room where some groups carry a saved position/key, an UNtagged group
     // is one added during this edit: it has no saved price, and must never
     // claim a saved key by its current position (that slot may belong to another).
-    const roomHasTags = groups.some(isTagged);
+    const roomHasTags = onlyTagged || groups.some(isTagged);
     groups.forEach((group, i) => {
       const key = keyOfGroup(room, group, i);
       if (shouldDropGroup(room, group, key)) { removedGroups++; return; }

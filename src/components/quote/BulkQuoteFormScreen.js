@@ -310,6 +310,12 @@ export default function BulkQuoteFormScreen({ formData, setFormData, generateQuo
           <input type="date" value={formData.date} onChange={(e) => setFormData({ ...formData, date: e.target.value })} style={{ ...inputStyle, fontSize: '16px', padding: '12px' }} />
         </div>
 
+        {formData.copyPricesFrom && !editingQuote && (
+          <p style={{ fontSize: '13px', color: '#4ade80', background: '#1a3a2a', border: '1px solid #2f6b47', borderRadius: '8px', padding: '10px 12px', margin: '0 0 24px' }}>
+            Using the same prices as {formData.copyPricesFrom.clientName ? `${formData.copyPricesFrom.clientName}'s quote` : 'the original quote'}. A custom window price stays even if you change that window's size or fabric; you can change it after saving.
+          </p>
+        )}
+
         {/* 4. Rooms - name + Qty/Width/Height only. Accordion, same pattern
             as Supplier Measurements: only the current room's card is open,
             with a "Next Room" button advancing to the next one - finished

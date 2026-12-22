@@ -89,7 +89,7 @@ export default function QuoteActionButtons({
         <InvoiceDialog kind="quote" quote={selectedQuote} quotes={quotes} uid={uid} grandMin={grandMin} onClose={() => setShowQuoteDocDialog(false)} />
       )}
       {showDuplicateDialog && (
-        <DuplicateDialog quote={selectedQuote} onClose={() => setShowDuplicateDialog(false)} onContinue={(client) => duplicateQuote(selectedQuote, client)} />
+        <DuplicateDialog quote={selectedQuote} onClose={() => setShowDuplicateDialog(false)} onContinue={(client, copyPrices) => duplicateQuote(selectedQuote, client, copyPrices)} />
       )}
       {/* The client said yes: counts as an order in Statistics. */}
       <button

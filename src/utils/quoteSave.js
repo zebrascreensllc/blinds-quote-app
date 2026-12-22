@@ -38,11 +38,14 @@ export const sanitizeHub = (hub) => (hub && typeof hub === 'object'
  * (keyTargets: saved window key -> the new keys it became).
  */
 export function prepareQuoteSave(formData, editingQuote) {
+  // Where saved prices come from: the quote being edited, or the quote this
+  // one was duplicated from with "Copy the same prices" (duplicateQuote.js).
+  const priceSource = editingQuote || formData.copyPricesFrom || null;
   // On Edit, a size nobody touched keeps its exact saved text, so an older
   // quote's price never shifts on its own.
-  const savedRoomsById = new Map(((editingQuote && editingQuote.rooms) || []).map(r => [r.id, r]));
+  const savedRoomsById = new Map(((priceSource && priceSource.rooms) || []).map(r => [r.id, r]));
   const keepSavedText = (room, group, field) => {
-    if (!editingQuote || typeof group._origIdx !== 'number') return undefined;
+    if (!priceSource || typeof group._origIdx !== 'number') return undefined;
     const savedGroup = savedRoomsById.get(room.id)?.windowGroups?.[group._origIdx];
     return savedGroup ? savedGroup[field] : undefined;
   };
@@ -67,17 +70,17 @@ export function prepareQuoteSave(formData, editingQuote) {
   });
   if (problems.length > 0) return { problems };
 
-  const pruned = pruneRooms(normalizeQuoteRooms(formRooms, normalizeSizeText, keepSavedText), (room, group) => isBlankGroup(group));
+  const pruned = pruneRooms(normalizeQuoteRooms(formRooms, normalizeSizeText, keepSavedText), (room, group) => isBlankGroup(group), { onlyTagged: !!priceSource });
   const motorOnlyItems = sanitizeMotorOnlyItems(formData.motorOnlyItems);
   if (pruned.rooms.length === 0 && motorOnlyItems.length === 0) return { problems: [], empty: true };
   // Multi: one saved group may have been split into several (a sheet makes
   // one room per window) - every piece keeps the window's price.
-  const savedPricesRemapped = editingQuote ? remapPriceKeysMulti(editingQuote.editedPrices?.perWindowPrices, pruned.keyTargets) : {};
+  const savedPricesRemapped = priceSource ? remapPriceKeysMulti(priceSource.editedPrices?.perWindowPrices, pruned.keyTargets) : {};
 
   // A Min-Max ESTIMATE saved before a room had an exact fabric is a
   // placeholder; once a fabric is set the caller asks whether to clear it.
   const staleRangeKeys = [];
-  if (editingQuote) {
+  if (priceSource) {
     pruned.rooms.forEach(room => {
       const hasExactFabric = (room.fabricInput || '').split(',').some(f => f.trim());
       if (!hasExactFabric) return;
@@ -111,7 +114,12 @@ export function buildQuoteData(rawFormData, editingQuote, quotes, prepared, opti
   const newVersion = `v${getNextVersionNumber(formData.clientName, formData.location, quotes, editingLineageId)}`;
   const quoteName = `${formData.clientName}-${formData.location}-${quoteNamePrefix}-quote-${newVersion}`;
   // Other Expenses is two flat form fields; only editedPrices.otherExpenses is saved.
-  const { otherExpensesAmount, otherExpensesLabel, ...restFormData } = formData;
+  const { otherExpensesAmount, otherExpensesLabel, copyPricesFrom, ...restFormData } = formData;
+  // Duplicate with "Copy the same prices": a new quote (own lineage, v1) that
+  // prices exactly like the one it came from - its pricing rules and hand-set
+  // prices. Ignored on Edit.
+  const copied = editingQuote ? null : (copyPricesFrom || null);
+  const priceSource = editingQuote || copied;
   const staleRangeKeys = prepared.staleRangeKeys || [];
 
   const quoteData = {
@@ -129,8 +137,9 @@ export function buildQuoteData(rawFormData, editingQuote, quotes, prepared, opti
     // so a quote that may already have been sent never re-prices on its own.
     pricing: {
       ...pricingSnapshot,
-      ...((editingQuote && editingQuote.pricing?.ESTIMATE_BY_BLIND_TYPE !== true) ? { ESTIMATE_BY_BLIND_TYPE: false } : {}),
-      ...((editingQuote && editingQuote.pricing?.CHARGE_AUTO_S3_CASSETTE !== true) ? { CHARGE_AUTO_S3_CASSETTE: false } : {})
+      ...(copied ? { ...(copied.pricing || {}), CREATED_DATE: pricingSnapshot.CREATED_DATE } : {}),
+      ...((priceSource && priceSource.pricing?.ESTIMATE_BY_BLIND_TYPE !== true) ? { ESTIMATE_BY_BLIND_TYPE: false } : {}),
+      ...((priceSource && priceSource.pricing?.CHARGE_AUTO_S3_CASSETTE !== true) ? { CHARGE_AUTO_S3_CASSETTE: false } : {})
     },
     createdDate: editingQuote ? editingQuote.createdDate : now,
     updatedDate: now,
@@ -138,8 +147,8 @@ export function buildQuoteData(rawFormData, editingQuote, quotes, prepared, opti
     // Every manual price (motor/solar/tax, per-window, small motor) carries
     // forward; per-window prices follow their window to its new position.
     editedPrices: {
-      ...(editingQuote ? editingQuote.editedPrices : {}),
-      ...(editingQuote ? {
+      ...(priceSource ? priceSource.editedPrices : {}),
+      ...(priceSource ? {
         perWindowPrices: Object.fromEntries(
           Object.entries(prepared.savedPricesRemapped || {}).filter(([k]) => !(clearStaleRanges && staleRangeKeys.includes(k)))
         )
