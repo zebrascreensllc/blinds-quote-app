@@ -4,11 +4,12 @@
 //   - for another client: name, phone and address are the ones typed in the
 //     Duplicate box; nothing of the first client's details is copied.
 //   - for the same client: the details are copied, as Duplicate always did.
-// Only the fields listed in duplicateFormData are copied, so ordered dates,
-// hand-set prices and "made from a sheet" notes never follow.
+// Only the fields listed in duplicateFormData are copied, so ordered dates and
+// "made from a sheet" notes never follow; hand-set prices only when asked.
 
+import { DEFAULT_HUB } from './constants';
 import { sanitizeHub } from './quoteSave';
-import { sanitizeMotorOnlyItems, newMotorOnlyItem } from './motorOnly';
+import { sanitizeMotorOnlyItems, newMotorOnlyItem, motorOnlyDefaultPrice } from './motorOnly';
 
 // Normalizes a quote's rooms into the shape the form expects, filling in
 // any fields missing from older/incomplete data. Shared by Edit (App.js
@@ -62,31 +63,53 @@ export const sanitizeQuoteRooms = (rooms) => {
  * The Quote Create form for a duplicate of `quote`.
  * client: { clientName, clientPhone, location } for another client (anything
  * left out is blank, never the first client's), or null for the same client.
+ * copyPrices (2026-12-22, owner's request):
+ *   false - new prices: today's standard prices, nothing set by hand.
+ *   true  - the same prices: the original's pricing rules, hand-set prices and
+ *           extra charge come along in `copyPricesFrom` (read by quoteSave.js,
+ *           never saved on the quote itself), so the total is the same.
  */
-export function duplicateFormData(quote, client, today = new Date().toISOString().split('T')[0]) {
+export function duplicateFormData(quote, client, { copyPrices = false, today = new Date().toISOString().split('T')[0] } = {}) {
   const from = client || quote;
+  const hub = sanitizeHub(quote.hub);
+  const other = quote.editedPrices?.otherExpenses;
+  const rooms = sanitizeQuoteRooms(quote.rooms);
   return {
     clientName: from.clientName || '',
     clientPhone: from.clientPhone || '',
     location: from.location || '',
     date: today,
-    hub: { ...sanitizeHub(quote.hub) },
+    hub: { ...hub, price: copyPrices ? hub.price : DEFAULT_HUB.price },
     // A motor-only order is part of the job itself (like its windows), so
     // a duplicate keeps it - with fresh ids.
-    motorOnlyItems: sanitizeMotorOnlyItems(quote.motorOnlyItems).map(it => ({ ...it, id: newMotorOnlyItem(it.kind).id })),
-    // Deliberately NOT carried forward - same reasoning as editedPrices
-    // never carrying to a duplicate: a charge specific to the original job
-    // (e.g. old blind removal) shouldn't silently reappear on a new one.
-    otherExpensesAmount: 0,
-    otherExpensesLabel: '',
-    rooms: sanitizeQuoteRooms(quote.rooms)
+    motorOnlyItems: sanitizeMotorOnlyItems(quote.motorOnlyItems).map(it => ({ ...it, id: newMotorOnlyItem(it.kind).id, price: copyPrices ? it.price : motorOnlyDefaultPrice(it.kind) })),
+    otherExpensesAmount: copyPrices && typeof other?.amount === 'number' ? other.amount : 0,
+    otherExpensesLabel: (copyPrices && other?.label) || '',
+    // With the same prices, each window is tagged with its place in the
+    // original so a saved price follows its window (same as Edit).
+    rooms: rooms.map(r => ({
+      ...r,
+      windowGroups: r.windowGroups.map((g, i) => (copyPrices ? { ...g, _origIdx: i } : { ...g, surchargeOverride: null }))
+    })),
+    ...(copyPrices ? {
+      copyPricesFrom: JSON.parse(JSON.stringify({
+        clientName: quote.clientName || '',
+        rooms: quote.rooms || [],
+        editedPrices: quote.editedPrices || {},
+        pricing: quote.pricing || {}
+      }))
+    } : {})
   };
 }
 
-/** True when the quote has prices set by hand, which a duplicate leaves out. */
+/** True when the quote has prices or charges set by hand (not the standard ones). */
 export function hasHandSetPrices(quote) {
   const p = (quote && quote.editedPrices) || {};
+  const hub = sanitizeHub(quote && quote.hub);
   return Object.values(p.perWindowPrices || {}).some(v => v != null)
     || ['motorCost', 'smallMotorCost', 'solarCost', 'taxRate'].some(k => p[k] != null)
-    || (p.otherExpenses && p.otherExpenses.amount > 0) || false;
+    || !!(p.otherExpenses && p.otherExpenses.amount > 0)
+    || (hub.included && hub.price !== DEFAULT_HUB.price)
+    || sanitizeMotorOnlyItems(quote && quote.motorOnlyItems).some(it => it.price !== motorOnlyDefaultPrice(it.kind))
+    || ((quote && quote.rooms) || []).some(r => (r.windowGroups || []).some(g => typeof g.surchargeOverride === 'number'));
 }

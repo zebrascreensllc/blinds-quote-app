@@ -869,16 +869,17 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
 
   // Clones an existing quote into a fresh Quote Create draft - a brand new
   // quote (own lineageId, v1), not a new version. client = the new client's
-  // details typed in the Duplicate box, or null to keep the same client (see
+  // details typed in the Duplicate box, or null to keep the same client;
+  // copyPrices = keep the original's prices instead of today's standard ones (see
   // utils/duplicateQuote.js). editingQuote stays null so generateQuote treats
   // this as a new quote.
-  const duplicateQuote = (quote, client = null) => {
+  const duplicateQuote = (quote, client = null, copyPrices = false) => {
     try {
-      const data = duplicateFormData(quote, client);
+      const data = duplicateFormData(quote, client, { copyPrices });
       loadIntoForm(data);
       // A new client's typed details are real work: compare the draft with
       // the form before they were typed, so they survive the app closing.
-      if (client) draftBaselineRef.current = JSON.stringify(duplicateFormData(quote, {}));
+      if (client) draftBaselineRef.current = JSON.stringify(duplicateFormData(quote, {}, { copyPrices }));
       setEditingQuote(null);
       setCurrentView('bulkQuote');
       // The Duplicate button is at the bottom of a long page; start the form at
