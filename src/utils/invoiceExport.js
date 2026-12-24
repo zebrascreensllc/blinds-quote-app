@@ -11,6 +11,7 @@ import { blindTypeWithStyle, isOnlyHoneycombRoom } from './honeycomb';
 import { INVOICE_BUSINESS, TERMS_AND_CONDITIONS, WARRANTY_SUMMARY, WARRANTY_SECTIONS } from './invoiceContent';
 import zebraLogoUrl from '../assets/zebra-logo.png';
 import { isSmallMotor, SMALL_MOTOR_INVOICE_LABEL, smallMotorClientCost } from './smallMotor';
+import { isHoneycombMotor, honeycombMotorClientCost, HONEYCOMB_MOTOR_LABEL } from './honeycombMotor';
 import { invoiceRemotes, remoteText } from './invoiceRemotes';
 import { quoteMotorOnlyItems, motorOnlyClientLabel, MOTOR_ONLY_BLIND_TYPE } from './motorOnly';
 import { normalizePaidInfo, paymentSummaryLines, paidHeaderLines, PAID_THANK_YOU, PAID_GREEN } from './paidInvoice';
@@ -98,6 +99,8 @@ export function buildInvoiceLineItems(quote, { motorLabels = null } = {}) {
           motorSmart: group.controlType === 'Motor' ? 'Smart' : 'Manual',
           // Small motor: still Smart, but priced on its own line (see computeInvoiceTotals).
           smallMotor: isSmallMotor(group),
+          // Top to Bottom / Day & Night honeycomb: its own motor price, whichever motor it is.
+          honeycombMotor: isHoneycombMotor(room, group),
           // The specific type from the measurement sheet, if any (display only).
           // With no sheet label: a small motor reads "Motor with remote" and a
           // regular motor (Zigbee by default) "Smart motor" (owner, 2026-11-26).
@@ -143,6 +146,7 @@ export function buildInvoiceLineItems(quote, { motorLabels = null } = {}) {
         motorSmart: 'Smart',
         motorOnly: true,
         smallMotor: false,
+        honeycombMotor: false,
         // "(motor only)" so the client sees there is no blind on this line,
         // whichever columns were chosen.
         motorLabel: `${motorOnlyClientLabel(mo.kind)} (motor only)`,
@@ -269,8 +273,11 @@ export const fmtMaybeRange = (min, max) => (
 export function computeInvoiceTotals(quote, items, { advanceAmount = 0, discountAmount = 0 } = {}) {
   const storedPricing = quote.pricing || null;
   // Motors ON blinds only - a motor-only row is priced by its own row.
-  const motorCount = items.filter(it => it.motorSmart === 'Smart' && !it.smallMotor && !it.motorOnly).length;
-  const smallMotorCount = items.filter(it => it.motorSmart === 'Smart' && it.smallMotor && !it.motorOnly).length;
+  const motorCount = items.filter(it => it.motorSmart === 'Smart' && !it.smallMotor && !it.honeycombMotor && !it.motorOnly).length;
+  const smallMotorCount = items.filter(it => it.motorSmart === 'Smart' && it.smallMotor && !it.honeycombMotor && !it.motorOnly).length;
+  const honeycombMotorCount = items.filter(it => it.honeycombMotor).length;
+  const effectiveHoneycombMotorCost = honeycombMotorClientCost(storedPricing, quote.editedPrices);
+  const honeycombMotorGrandTotal = honeycombMotorCount * effectiveHoneycombMotorCost;
   const motorOnlyTotal = items.filter(it => it.motorOnly).reduce((sum, it) => sum + it.unitPrice, 0);
   const effectiveSmallMotorCost = smallMotorClientCost(storedPricing, quote.editedPrices);
   const smallMotorGrandTotal = smallMotorCount * effectiveSmallMotorCost;
@@ -283,8 +290,8 @@ export function computeInvoiceTotals(quote, items, { advanceAmount = 0, discount
 
   const itemsSubtotal = items.reduce((sum, it) => sum + it.unitPrice, 0);
   const itemsSubtotalMax = items.reduce((sum, it) => sum + (typeof it.unitPriceMax === 'number' ? it.unitPriceMax : it.unitPrice), 0);
-  const total = itemsSubtotal + motorGrandTotal + smallMotorGrandTotal + solarGrandTotal + hubTotal;
-  const totalMax = itemsSubtotalMax + motorGrandTotal + smallMotorGrandTotal + solarGrandTotal + hubTotal;
+  const total = itemsSubtotal + motorGrandTotal + smallMotorGrandTotal + honeycombMotorGrandTotal + solarGrandTotal + hubTotal;
+  const totalMax = itemsSubtotalMax + motorGrandTotal + smallMotorGrandTotal + honeycombMotorGrandTotal + solarGrandTotal + hubTotal;
   const taxRate = typeof quote.editedPrices?.taxRate === 'number' ? quote.editedPrices.taxRate : (storedPricing?.SALES_TAX_RATE || SALES_TAX_RATE);
   const salesTax = total * taxRate;
   const salesTaxMax = totalMax * taxRate;
@@ -301,6 +308,7 @@ export function computeInvoiceTotals(quote, items, { advanceAmount = 0, discount
   return {
     motorCount, solarCount, effectiveMotorCost, effectiveSolarCost, motorGrandTotal, solarGrandTotal, hubTotal,
     smallMotorCount, effectiveSmallMotorCost, smallMotorGrandTotal, motorOnlyTotal,
+    honeycombMotorCount, effectiveHoneycombMotorCost, honeycombMotorGrandTotal,
     itemsSubtotal, itemsSubtotalMax, total, totalMax, taxRate, salesTax, salesTaxMax, otherExpensesAmount, otherExpensesLabel, grandTotal, grandTotalMax, remainingBalance
   };
 }
@@ -420,6 +428,7 @@ export function buildInvoiceModel(quote, { advanceAmount = 0, discountAmount = 0
   const {
     motorCount, solarCount, effectiveMotorCost, effectiveSolarCost, motorGrandTotal, solarGrandTotal, hubTotal,
     smallMotorCount, effectiveSmallMotorCost, smallMotorGrandTotal,
+    honeycombMotorCount, effectiveHoneycombMotorCost, honeycombMotorGrandTotal,
     total, taxRate, salesTax, otherExpensesAmount, otherExpensesLabel, grandTotal
   } = computeInvoiceTotals(quote, items, { advanceAmount, discountAmount });
 
@@ -448,6 +457,7 @@ export function buildInvoiceModel(quote, { advanceAmount = 0, discountAmount = 0
   }
   if (motorCount > 0) summary.push({ label: `Motor windows ${motorCount}*$${formatMoney(effectiveMotorCost)}`, value: `$${formatMoney(motorGrandTotal)}` });
   if (smallMotorCount > 0) summary.push({ label: `${SMALL_MOTOR_INVOICE_LABEL} windows ${smallMotorCount}*$${formatMoney(effectiveSmallMotorCost)}`, value: `$${formatMoney(smallMotorGrandTotal)}` });
+  if (honeycombMotorCount > 0) summary.push({ label: `${HONEYCOMB_MOTOR_LABEL} ${honeycombMotorCount}*$${formatMoney(effectiveHoneycombMotorCost)}`, value: `$${formatMoney(honeycombMotorGrandTotal)}` });
   if (solarCount > 0) summary.push({ label: `Solar windows ${solarCount}*$${formatMoney(effectiveSolarCost)}`, value: `$${formatMoney(solarGrandTotal)}` });
   if (quote.hub?.included) {
     const hubLabel = quote.hub.quantity > 1 ? `Hub ${quote.hub.quantity}*$${formatMoney(quote.hub.price)}` : 'Hub';
@@ -511,6 +521,7 @@ function buildQuoteDocModel(quote, { discountAmount = 0, columns, motorLabels = 
   if (columnKeys.includes('unitPrice')) {
     if (totals.motorCount > 0) summary.push({ label: `Motor windows ${totals.motorCount}*$${formatMoney(totals.effectiveMotorCost)}`, value: `$${formatMoney(totals.motorGrandTotal)}` });
     if (totals.smallMotorCount > 0) summary.push({ label: `${SMALL_MOTOR_INVOICE_LABEL} windows ${totals.smallMotorCount}*$${formatMoney(totals.effectiveSmallMotorCost)}`, value: `$${formatMoney(totals.smallMotorGrandTotal)}` });
+    if (totals.honeycombMotorCount > 0) summary.push({ label: `${HONEYCOMB_MOTOR_LABEL} ${totals.honeycombMotorCount}*$${formatMoney(totals.effectiveHoneycombMotorCost)}`, value: `$${formatMoney(totals.honeycombMotorGrandTotal)}` });
     if (totals.solarCount > 0) summary.push({ label: `Solar windows ${totals.solarCount}*$${formatMoney(totals.effectiveSolarCost)}`, value: `$${formatMoney(totals.solarGrandTotal)}` });
     if (quote.hub?.included) {
       const hubLabel = quote.hub.quantity > 1 ? `Hub ${quote.hub.quantity}*$${formatMoney(quote.hub.price)}` : 'Hub';
@@ -532,7 +543,8 @@ function buildQuoteDocModel(quote, { discountAmount = 0, columns, motorLabels = 
   let optionGrand = null;
   if (options) {
     optionGrand = optionGrandTotals(options, {
-      motorGrandTotal: totals.motorGrandTotal, smallMotorGrandTotal: totals.smallMotorGrandTotal, solarGrandTotal: totals.solarGrandTotal,
+      motorGrandTotal: totals.motorGrandTotal, smallMotorGrandTotal: totals.smallMotorGrandTotal, honeycombMotorGrandTotal: totals.honeycombMotorGrandTotal,
+      motorPrices: { regular: totals.effectiveMotorCost, small: totals.effectiveSmallMotorCost, honeycomb: totals.effectiveHoneycombMotorCost }, solarGrandTotal: totals.solarGrandTotal,
       hubTotal: totals.hubTotal, motorOnlyTotal: totals.motorOnlyTotal, taxRate: totals.taxRate, otherExpenses: totals.otherExpensesAmount
     });
     options.types.forEach(t => summary.push({ label: `If all ${t}`, value: fmtMaybeRange(optionGrand[t].grandMin - discount, optionGrand[t].grandMax - discount) }));

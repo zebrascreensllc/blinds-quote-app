@@ -10,6 +10,10 @@ export const getPricingSnapshot = () => ({
   // Small motor (2026-11-26): its own price line, see utils/smallMotor.js.
   SMALL_MOTOR_COST_CLIENT: 65,
   SMALL_MOTOR_COST_SUPPLIER: 50,
+  // Motor on a Top to Bottom / Day & Night honeycomb, and what the supplier
+  // charges for honeycomb motors (2026-12-24), see utils/honeycombMotor.js.
+  HONEYCOMB_MOTOR_COST_CLIENT: 110,
+  HONEYCOMB_MOTOR_SUPPLIER_COSTS: { mm26: 47.5, mm38: 41.35, dual: 55.4 },
   // Motor-only orders (2026-12-10): default price per motor sold without a
   // blind. Each item on a quote keeps its own (editable) price.
   MOTOR_ONLY_PRICES: { small: 65, zigbee: 85, cordless: 120 },

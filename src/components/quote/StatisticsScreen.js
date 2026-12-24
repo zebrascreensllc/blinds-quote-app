@@ -4,7 +4,8 @@ import { PRICING_DATA } from '../../data/pricingData';
 import { calculateGroupQuote, getBlindTypeFromFabric, getHubTotal, estimateBlindTypes, motorizedWindowsInRoom } from '../../utils/pricing';
 import { isRangeOverride } from '../../utils/formatters';
 import { subscribeToAnalysisEntries } from '../../services/analysisSync';
-import { isSmallMotor, smallMotorClientCost } from '../../utils/smallMotor';
+import { smallMotorClientCost } from '../../utils/smallMotor';
+import { motorKind, honeycombMotorClientCost } from '../../utils/honeycombMotor';
 import { quoteMotorOnlyTotal, motorOnlySupplierTotal } from '../../utils/motorOnly';
 
 // Pure, only used by this screen - relocated as-is from App.js.
@@ -85,6 +86,7 @@ export default function StatisticsScreen({ quotes, setCurrentView, uid }) {
     const dashMotorCostDelta = dashEffectiveMotorCost - dashDefaultMotorCost;
     // Small motor: q.profit already has its default margin; add only an edited price's difference.
     const dashSmallMotorCostDelta = smallMotorClientCost(quote.pricing, quote.editedPrices) - smallMotorClientCost(quote.pricing, null);
+    const dashHoneycombMotorCostDelta = honeycombMotorClientCost(quote.pricing, quote.editedPrices) - honeycombMotorClientCost(quote.pricing, null);
     // Same fix as motor, mirrored for solar - a saved solar cost edit
     // previously never reached profit stats either.
     const dashDefaultSolarCost = quote.pricing?.SOLAR_COST_CLIENT || 40;
@@ -123,9 +125,10 @@ export default function StatisticsScreen({ quotes, setCurrentView, uid }) {
           quoteProfit += (overrideTotal - avgCost);
         } else {
           const quantity = parseInt(group.quantity) || 1;
-          const motorAdjustment = isSmallMotor(group)
-            ? dashSmallMotorCostDelta * quantity
-            : ((group.controlType === 'Motor' && dashMotorCostDelta !== 0) ? dashMotorCostDelta * quantity : 0);
+          const kind = motorKind(room, group);
+          const motorAdjustment = kind
+            ? { honeycomb: dashHoneycombMotorCostDelta, small: dashSmallMotorCostDelta, regular: dashMotorCostDelta }[kind] * quantity
+            : 0;
           const solarAdjustment = (group.solar && dashSolarCostDelta !== 0) ? dashSolarCostDelta * quantity : 0;
           quoteProfit += q.profit + motorAdjustment + solarAdjustment;
         }

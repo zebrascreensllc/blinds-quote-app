@@ -41,6 +41,7 @@ import { isFabricValid, findDiscontinuedFabrics, findClosestFabricMatch, getBlin
 import { PRICING_DATA } from '../data/pricingData';
 import { HONEYCOMB, hasHoneycombFabric, looksLikeHoneycombFabric, isHoneycombRow, isStyleUnavailable, honeycombStyleLabel } from '../utils/honeycomb';
 import { KEEP_STYLE } from './HoneycombTypeSelect';
+import { fabricLines, honeycombConfirmMessage } from '../utils/fabricInfo';
 
 // Same identity/export-naming convention as SupplierMeasurements.js.
 const exportFileLabel = (sheet) => (sheet.clientNames?.length ? sheet.clientNames.join('_') : (sheet.address || 'measurements'));
@@ -514,8 +515,16 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
       alert(`The supplier doesn't make ${value} in ${honeycombStyleLabel(notMade)} (${getLocationLabel(notMade)}).\n\nChoose another fabric or honeycomb type.`);
       return;
     }
-    updateActiveSheet(sheet => ({ ...sheet, rows: newRows, updatedDate: new Date().toISOString() }));
     const count = fabricSelectedRowIds.size;
+    // Cell sizes are only compared within the same job: a combined sheet can
+    // hold several clients.
+    const jobOf = (r) => r.sourceQuoteId || (r.clientName || '').trim();
+    const jobs = new Set(activeSheet.rows.filter(r => fabricSelectedRowIds.has(r.id)).map(jobOf));
+    const others = activeSheet.rows.filter(r => !fabricSelectedRowIds.has(r.id) && !isMotorOnlyRow(r) && jobs.has(jobOf(r)))
+      .map(r => ({ name: getLocationLabel(r), fabricText: r.fabricNumber }));
+    const question = honeycombConfirmMessage(value, others, `${count} window${count > 1 ? 's' : ''}`);
+    if (question && !window.confirm(question)) return;
+    updateActiveSheet(sheet => ({ ...sheet, rows: newRows, updatedDate: new Date().toISOString() }));
     setFabricSelectedRowIds(new Set());
     // ✅ FIX: this was the only bulk-assign tool in this file whose input
     // never cleared after a successful apply - both fabric bulk-assign
@@ -530,7 +539,7 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
     // take" when you look at the row afterward.
     setBulkFabricInput('');
     setBulkHoneycombStyle(KEEP_STYLE);
-    alert(`Applied "${value}" to ${count} window${count > 1 ? 's' : ''}. Any room with more than one fabric number will show a warning below.`);
+    alert(`Applied ${fabricLines(value).join(', ')} to ${count} window${count > 1 ? 's' : ''}. Any room with more than one fabric number will show a warning below.`);
   };
 
   // ---- Bulk motor tool ----

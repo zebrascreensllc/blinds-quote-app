@@ -1,5 +1,5 @@
 import React from 'react';
-import { HONEYCOMB_STYLES, honeycombFabricNames } from '../utils/honeycomb';
+import { HONEYCOMB_STYLES } from '../utils/honeycomb';
 
 // In the bulk fabric tools: leave each window's honeycomb type as it is.
 export const KEEP_STYLE = 'keep';
@@ -7,10 +7,8 @@ export const KEEP_STYLE = 'keep';
 // "Honeycomb type" dropdown (Standard / Top to Bottom / Day & Night), shared by
 // the quote form, the quote screen and Supplier Measurements.
 // allowKeep adds "Don't change" for the bulk tools, so assigning a fabric never
-// resets windows that already have a type. fabricText (optional) shows the
-// supplier's name of the typed fabric under the dropdown.
-export default function HoneycombTypeSelect({ value, onChange, allowKeep = false, fabricText = '', style }) {
-  const names = honeycombFabricNames(fabricText);
+// resets windows that already have a type.
+export default function HoneycombTypeSelect({ value, onChange, allowKeep = false, style }) {
   return (
     <div style={{ marginBottom: '10px', ...style }}>
       <label style={{ fontSize: '11px', color: '#f0abfc', display: 'block' }}>
@@ -24,7 +22,6 @@ export default function HoneycombTypeSelect({ value, onChange, allowKeep = false
           {HONEYCOMB_STYLES.map(s => <option key={s.label} value={s.id}>{s.label}</option>)}
         </select>
       </label>
-      {names && <p style={{ fontSize: '11px', color: '#888', margin: '4px 0 0' }}>{names}</p>}
     </div>
   );
 }

@@ -7,8 +7,10 @@ import { motorOnlyCount, motorOnlyLabel, motorOnlyQty, motorOnlyPrice } from '..
 // The exact cassette names the supplier sheet uses, so a cassette picked here
 // lands on the sheet unchanged (one list, so the two can't drift apart).
 import { CASSETTE_OPTIONS, quoteCassetteLabel } from '../../utils/cassette';
-import { HONEYCOMB, hasHoneycombFabric, honeycombRoomProblems, honeycombStyleOf, isHoneycombRoom, isOnlyHoneycombRoom, honeycombStyleLabel } from '../../utils/honeycomb';
+import { HONEYCOMB, hasHoneycombFabric, honeycombRoomProblems, honeycombStyleOf, isHoneycombRoom, isOnlyHoneycombRoom, honeycombStyleLabel, honeycombFabricNames } from '../../utils/honeycomb';
 import HoneycombTypeSelect, { KEEP_STYLE } from '../HoneycombTypeSelect';
+import FabricInfo from '../FabricInfo';
+import { fabricLines, honeycombConfirmMessage } from '../../utils/fabricInfo';
 import { autoDetectBlindTypes, getHeightSurcharge, getWidthSurcharge, findDiscontinuedFabrics, isFabricValid, findClosestFabricMatch } from '../../utils/pricing';
 
 const BLIND_TYPES = ['Roller', 'Zebra', 'Roman', 'Bamboo (Roller)', 'Bamboo (Roman)', HONEYCOMB];
@@ -218,7 +220,7 @@ export default function BulkQuoteFormScreen({ formData, setFormData, generateQuo
       newRooms = formData.rooms.map(room =>
         fabricSelectedRoomIds.has(room.id) ? withStyle({ ...room, fabricInput: fabricValue, blindTypes: detectedTypes }) : room
       );
-      appliedLabel = `fabric "${fabricValue}"`;
+      appliedLabel = `fabric ${fabricLines(fabricValue).join(', ')}`;
     } else {
       if (bulkBlindTypes.length === 0) { alert('Select at least one blind type first.'); return; }
       // Blind-type-only: leave fabricInput blank so pricing uses a Min/Max
@@ -237,6 +239,11 @@ export default function BulkQuoteFormScreen({ formData, setFormData, generateQuo
     }
 
     const count = fabricSelectedRoomIds.size;
+    if (bulkMode === 'fabric') {
+      const others = formData.rooms.filter(r => !fabricSelectedRoomIds.has(r.id)).map(r => ({ name: r.name, fabricText: r.fabricInput }));
+      const question = honeycombConfirmMessage(bulkFabricInput, others, `${count} room${count > 1 ? 's' : ''}`);
+      if (question && !window.confirm(question)) return;
+    }
     setFormData({ ...formData, rooms: newRooms });
     setBulkFabricInput('');
     setBulkBlindTypes([]);
@@ -523,8 +530,9 @@ export default function BulkQuoteFormScreen({ formData, setFormData, generateQuo
             </div>
           )}
 
+          {bulkMode === 'fabric' && <FabricInfo fabricText={bulkFabricInput} whileTyping />}
           {bulkIsHoneycomb && (
-            <HoneycombTypeSelect allowKeep value={bulkHoneycombStyle} onChange={setBulkHoneycombStyle} fabricText={bulkMode === 'fabric' ? bulkFabricInput : ''} />
+            <HoneycombTypeSelect allowKeep value={bulkHoneycombStyle} onChange={setBulkHoneycombStyle} />
           )}
 
           <RowChecklist
@@ -534,7 +542,7 @@ export default function BulkQuoteFormScreen({ formData, setFormData, generateQuo
             setSelectedIds={setFabricSelectedRoomIds}
             accentColor="#7dd3fc"
             renderLabel={(item) => (
-              <>{item.room.name || `Room ${item.idx + 1}`}<span style={{ color: '#666' }}>{item.room.fabricInput.trim() ? ` — ${item.room.fabricInput.trim()}` : ` — ${(item.room.blindTypes || ['Roller']).join(', ')} (no fabric set)`}</span></>
+              <>{item.room.name || `Room ${item.idx + 1}`}<span style={{ color: '#666' }}>{item.room.fabricInput.trim() ? ` — ${fabricLines(item.room.fabricInput).join('; ')}` : ` — ${(item.room.blindTypes || ['Roller']).join(', ')} (no fabric set)`}</span></>
             )}
           />
           <button onClick={applyBulkFabric} style={{ width: '100%', padding: '10px', borderRadius: '6px', background: '#0e7490', color: '#fff', border: 'none', fontWeight: 'bold', fontSize: '13px', cursor: 'pointer' }}>
@@ -752,7 +760,7 @@ export default function BulkQuoteFormScreen({ formData, setFormData, generateQuo
                   <td style={cellStyle}>{item.group.width || '?'} x {item.group.height || '?'}</td>
                   <td style={cellStyle}>
                     {item.room.fabricInput || `${(item.room.blindTypes || ['Roller']).join(', ')} (no fabric)`}
-                    {isHoneycombRoom(item.room) && <div style={{ color: '#f0abfc', fontSize: '11px' }}>{`Honeycomb - ${honeycombStyleLabel(item.group)}`}</div>}
+                    {isHoneycombRoom(item.room) && <div style={{ color: '#f0abfc', fontSize: '11px' }}>{`Honeycomb - ${honeycombStyleLabel(item.group)}`}{honeycombFabricNames(item.room.fabricInput) && <div>{honeycombFabricNames(item.room.fabricInput)}</div>}</div>}
                   </td>
                   <td style={cellStyle}>{controlChoice(item.group)}</td>
                   <td style={cellStyle}>{item.group.solar || 'No'}</td>

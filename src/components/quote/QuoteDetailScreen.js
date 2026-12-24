@@ -6,8 +6,11 @@ import { quoteNameForVersion } from '../../utils/quoteName';
 import { hasChosenCassette, quoteCassetteLabel, cassetteUpgradePerSqm } from '../../utils/cassette';
 import { HONEYCOMB, hasHoneycombFabric, honeycombRoomProblems, isHoneycombRoom, isOnlyHoneycombRoom, honeycombStyleLabel } from '../../utils/honeycomb';
 import HoneycombTypeSelect, { KEEP_STYLE } from '../HoneycombTypeSelect';
+import FabricInfo from '../FabricInfo';
+import { fabricLines, honeycombConfirmMessage } from '../../utils/fabricInfo';
 import { isFabricValid, calculateGroupQuote, estimateBlindTypes, estimateOptionTotals, optionGrandTotals, isOptionRoom, computeQuoteFinancials, getBlindTypeFromFabric, autoDetectBlindTypes, getHubTotal, motorizedWindowsInRoom, findDiscontinuedFabrics, findClosestFabricMatch } from '../../utils/pricing';
-import { isSmallMotor, controlChoice, smallMotorClientCost, smallMotorSupplierCost } from '../../utils/smallMotor';
+import { controlChoice, smallMotorClientCost } from '../../utils/smallMotor';
+import { motorKind, motorSupplierCost, honeycombMotorClientCost, HONEYCOMB_MOTOR_LABEL } from '../../utils/honeycombMotor';
 import { sanitizeMotorOnlyItems, motorOnlyTotal, motorOnlyLabel, motorOnlySupplierTotal } from '../../utils/motorOnly';
 import { pruneRooms, remapPriceKeys, buildEffectiveRooms, stepMotor } from '../../utils/quoteGroups';
 import { nextVersionInLineage } from '../../utils/quoteLineage';
@@ -54,7 +57,7 @@ function FabricRoomChecklist({ items, selectedIds, toggleInSet, setSelectedIds }
               <input type="checkbox" checked={checked} onChange={() => toggleInSet(item.key, selectedIds, setSelectedIds)} style={{ width: '16px', height: '16px', cursor: 'pointer', flexShrink: 0 }} />
               <span style={{ fontSize: '12px', color: checked ? '#7dd3fc' : '#ccc' }}>
                 {item.room.name || `Room ${item.idx + 1}`}
-                <span style={{ color: '#666' }}>{item.room.fabricInput.trim() ? ` — ${item.room.fabricInput.trim()}` : ` — ${(item.room.blindTypes || ['Roller']).join(', ')} (no fabric set)`}</span>
+                <span style={{ color: '#666' }}>{item.room.fabricInput.trim() ? ` — ${fabricLines(item.room.fabricInput).join('; ')}` : ` — ${(item.room.blindTypes || ['Roller']).join(', ')} (no fabric set)`}</span>
               </span>
             </label>
           );
@@ -237,7 +240,7 @@ export default function QuoteDetailScreen({
           if (!window.confirm(`This doesn't look like a real catalog fabric:\n\n${lines}\n\nApply "${fabricValue}" anyway?`)) return;
         }
         edit = { fabricInput: fabricValue, blindTypes: autoDetectBlindTypes(fabricValue) };
-        appliedLabel = `fabric "${fabricValue}"`;
+        appliedLabel = `fabric ${fabricLines(fabricValue).join(', ')}`;
 
         // ✅ NEW: a manually-typed price ESTIMATE (a Min-Max range, set back
         // when there was no exact fabric yet) goes stale the moment a real
@@ -287,6 +290,11 @@ export default function QuoteDetailScreen({
       }
 
       const count = fabricSelectedRoomIds.size;
+      if (bulkFabricMode === 'fabric') {
+        const others = effectiveRooms.filter(r => !fabricSelectedRoomIds.has(r.id)).map(r => ({ name: r.name, fabricText: r.fabricInput }));
+        const question = honeycombConfirmMessage(bulkFabricInput, others, `${count} room${count > 1 ? 's' : ''}`);
+        if (question && !window.confirm(question)) return;
+      }
       setTableEditValues({ ...tableEditValues, fabricEdits: newFabricEdits, groupEdits: newGroupEdits, clearedPriceKeys: newClearedPriceKeys });
       setBulkFabricInput('');
       setBulkFabricBlindTypes([]);
@@ -333,6 +341,10 @@ export default function QuoteDetailScreen({
     const effectiveSmallMotorCost = typeof tableEditValues.smallMotorCost === 'number'
       ? tableEditValues.smallMotorCost
       : smallMotorClientCost(storedPricing, selectedQuote.editedPrices);
+    // Motor on a Top to Bottom / Day & Night honeycomb: its own line too ($110 unless edited).
+    const effectiveHoneycombMotorCost = typeof tableEditValues.honeycombMotorCost === 'number'
+      ? tableEditValues.honeycombMotorCost
+      : honeycombMotorClientCost(storedPricing, selectedQuote.editedPrices);
     const defaultSolarCostClient = storedPricing?.SOLAR_COST_CLIENT || 40;
     const effectiveSolarCost = (() => {
       const pending = tableEditValues.solarCost;
@@ -374,17 +386,21 @@ export default function QuoteDetailScreen({
     // simply added once, cleanly.
     let motorCount = 0;
     let smallMotorCount = 0;
+    let honeycombMotorCount = 0;
     let solarCount = 0;
     effectiveRooms.forEach(room => {
       room.windowGroups.forEach(group => {
         const qty = parseInt(group.quantity) || 0;
-        if (isSmallMotor(group)) smallMotorCount += qty;
-        else if (group.controlType === 'Motor') motorCount += qty;
+        const kind = motorKind(room, group);
+        if (kind === 'honeycomb') honeycombMotorCount += qty;
+        else if (kind === 'small') smallMotorCount += qty;
+        else if (kind === 'regular') motorCount += qty;
         if (group.solar) solarCount += qty;
       });
     });
     const motorGrandTotal = motorCount * effectiveMotorCost;
     const smallMotorGrandTotal = smallMotorCount * effectiveSmallMotorCost;
+    const honeycombMotorGrandTotal = honeycombMotorCount * effectiveHoneycombMotorCost;
     const solarGrandTotal = solarCount * effectiveSolarCost;
 
     // Check for invalid fabrics
@@ -450,8 +466,7 @@ export default function QuoteDetailScreen({
         overallFabricCost += (avgGroupCost - shippingForGroup); // fabric price + wrap + misc
         if (group.controlType === 'Motor') {
           const remoteType = motorizedCount > 6 ? (storedPricing?.REMOTE_16CH ?? 10) : (storedPricing?.REMOTE_6CH ?? 7);
-          const motorSupplier = isSmallMotor(group) ? smallMotorSupplierCost(storedPricing) : (storedPricing?.MOTOR_COST_SUPPLIER ?? 50);
-          overallMotorSupplierCost += (motorSupplier + (remoteType / motorizedCount)) * quantityForCost;
+          overallMotorSupplierCost += (motorSupplierCost(room, group, storedPricing) + (remoteType / motorizedCount)) * quantityForCost;
         }
         if (group.solar) {
           overallSolarSupplierCost += (storedPricing?.SOLAR_COST_SUPPLIER ?? 22) * quantityForCost;
@@ -508,7 +523,7 @@ export default function QuoteDetailScreen({
     // motor + solar, all client-facing amounts) - previously used totalMin
     // alone, which understated revenue by the entire motor/solar amount and
     // therefore understated profit too.
-    const pricingComparisonProfit = (totalMin + motorGrandTotal + smallMotorGrandTotal + solarGrandTotal + motorOnlyGrandTotal) - overallSupplierCost;
+    const pricingComparisonProfit = (totalMin + motorGrandTotal + smallMotorGrandTotal + honeycombMotorGrandTotal + solarGrandTotal + motorOnlyGrandTotal) - overallSupplierCost;
 
     // ✅ FIX: "Effective" tax rate - checks pending edit FIRST, then saved edit, then default
     // Works whether actively editing, just clicked Done, or viewing a saved version
@@ -532,8 +547,8 @@ export default function QuoteDetailScreen({
     // just informational rows sitting next to numbers that didn't include them.
     // Tax now applies to Window + Motor + Solar + Hub together, and Grand
     // Total reflects that same combined amount, not just the window cost.
-    const subtotalMin = totalMin + motorGrandTotal + smallMotorGrandTotal + solarGrandTotal + hubTotal + motorOnlyGrandTotal;
-    const subtotalMax = totalMax + motorGrandTotal + smallMotorGrandTotal + solarGrandTotal + hubTotal + motorOnlyGrandTotal;
+    const subtotalMin = totalMin + motorGrandTotal + smallMotorGrandTotal + honeycombMotorGrandTotal + solarGrandTotal + hubTotal + motorOnlyGrandTotal;
+    const subtotalMax = totalMax + motorGrandTotal + smallMotorGrandTotal + honeycombMotorGrandTotal + solarGrandTotal + hubTotal + motorOnlyGrandTotal;
     const taxMin = subtotalMin * taxRate;
     const taxMax = subtotalMax * taxRate;
     // ✅ NEW: Other Expenses added after tax, not before - it's not taxable
@@ -546,7 +561,7 @@ export default function QuoteDetailScreen({
     // once per option so the client can compare; null when nothing to compare.
     const optionTotals = estimateOptionTotals(effectiveRooms, getOverridePrice, storedPricing);
     const optionGrand = optionTotals
-      ? optionGrandTotals(optionTotals, { motorGrandTotal, smallMotorGrandTotal, solarGrandTotal, hubTotal, motorOnlyTotal: motorOnlyGrandTotal, taxRate, otherExpenses: effectiveOtherExpenses })
+      ? optionGrandTotals(optionTotals, { motorGrandTotal, smallMotorGrandTotal, honeycombMotorGrandTotal, motorPrices: { regular: effectiveMotorCost, small: effectiveSmallMotorCost, honeycomb: effectiveHoneycombMotorCost }, solarGrandTotal, hubTotal, motorOnlyTotal: motorOnlyGrandTotal, taxRate, otherExpenses: effectiveOtherExpenses })
       : null;
 
     // "Client chose X": stages X on every room that still offers it (rooms with
@@ -709,6 +724,9 @@ export default function QuoteDetailScreen({
       if (smallMotorCount > 0) {
         text += `Small motor ${smallMotorCount} cost total: $${formatMoney(smallMotorGrandTotal)}\n`;
       }
+      if (honeycombMotorCount > 0) {
+        text += `${HONEYCOMB_MOTOR_LABEL} ${honeycombMotorCount} cost total: $${formatMoney(honeycombMotorGrandTotal)}\n`;
+      }
       if (solarCount > 0) {
         text += `Solar ${solarCount} cost total: $${formatMoney(solarGrandTotal)}\n`;
       }
@@ -718,7 +736,7 @@ export default function QuoteDetailScreen({
       if (hubTotal > 0 || effectiveHub.included) {
         text += `Hub${effectiveHub.quantity > 1 ? ` (${effectiveHub.quantity})` : ''}: ${hubTotal === 0 ? 'Complimentary' : `$${formatMoney(hubTotal)}`}\n`;
       }
-      if (motorCount > 0 || smallMotorCount > 0 || solarCount > 0 || effectiveHub.included || motorOnlyGrandTotal > 0) {
+      if (motorCount > 0 || smallMotorCount > 0 || honeycombMotorCount > 0 || solarCount > 0 || effectiveHub.included || motorOnlyGrandTotal > 0) {
         text += `Subtotal (before tax): ${formatTextPrice(subtotalMin, subtotalMax)}\n`;
       }
       text += `Sales Tax (${formatMoney(taxRate * 100)}%): ${formatTextPrice(taxMin, taxMax)}\n`;
@@ -887,6 +905,9 @@ export default function QuoteDetailScreen({
             smallMotorCount={smallMotorCount}
             smallMotorGrandTotal={smallMotorGrandTotal}
             effectiveSmallMotorCost={effectiveSmallMotorCost}
+            honeycombMotorCount={honeycombMotorCount}
+            honeycombMotorGrandTotal={honeycombMotorGrandTotal}
+            effectiveHoneycombMotorCost={effectiveHoneycombMotorCost}
             hubTotal={hubTotal}
             effectiveHub={effectiveHub}
             onHubChange={onHubChange}
@@ -971,8 +992,9 @@ export default function QuoteDetailScreen({
                   </div>
                 )}
 
+                {bulkFabricMode === 'fabric' && <FabricInfo fabricText={bulkFabricInput} whileTyping />}
                 {bulkIsHoneycomb && (
-                  <HoneycombTypeSelect allowKeep value={bulkHoneycombStyle} onChange={setBulkHoneycombStyle} fabricText={bulkFabricMode === 'fabric' ? bulkFabricInput : ''} />
+                  <HoneycombTypeSelect allowKeep value={bulkHoneycombStyle} onChange={setBulkHoneycombStyle} />
                 )}
 
                 <FabricRoomChecklist
@@ -994,7 +1016,7 @@ export default function QuoteDetailScreen({
               {/* Visual indicator of pending changes */}
               <div style={{ padding: '12px', marginBottom: '12px', background: '#2a3a1a', border: '2px solid #4ade80', borderRadius: '6px', textAlign: 'center' }}>
                 <p style={{ color: '#4ade80', fontWeight: 'bold', margin: '0' }}>
-                  ⚡ You have pending changes ({[Object.keys(tableEditValues.perWindowPrices).length > 0 ? Object.keys(tableEditValues.perWindowPrices).length + ' prices' : '', tableEditValues.motorCost !== null ? ', motor cost' : '', tableEditValues.smallMotorCost != null ? ', small motor cost' : '', tableEditValues.solarCost !== null ? ', solar cost' : '', tableEditValues.taxRate !== null ? ', tax rate' : '', (tableEditValues.otherExpenses !== null || tableEditValues.otherExpensesLabel !== null) ? ', other expenses' : '', Object.keys(tableEditValues.groupEdits || {}).length > 0 ? `, ${Object.keys(tableEditValues.groupEdits).length} window edit${Object.keys(tableEditValues.groupEdits).length > 1 ? 's' : ''}` : '', (tableEditValues.deletedRoomIds || new Set()).size > 0 ? `, ${(tableEditValues.deletedRoomIds || new Set()).size} room(s) removed` : '', (tableEditValues.deletedGroupKeys || new Set()).size > 0 ? `, ${(tableEditValues.deletedGroupKeys || new Set()).size} window group(s) removed` : '', Object.keys(tableEditValues.fabricEdits || {}).length > 0 ? `, ${Object.keys(tableEditValues.fabricEdits).length} room fabric${Object.keys(tableEditValues.fabricEdits).length > 1 ? 's' : ''}` : '', tableEditValues.hubEdits ? ', hub' : '', Array.isArray(tableEditValues.motorOnlyEdits) ? ', motor-only items' : ''].join('').replace(/^, /, '')}{editingTableField && activeEditText !== '' ? ' (still typing...)' : ''})
+                  ⚡ You have pending changes ({[Object.keys(tableEditValues.perWindowPrices).length > 0 ? Object.keys(tableEditValues.perWindowPrices).length + ' prices' : '', tableEditValues.motorCost !== null ? ', motor cost' : '', tableEditValues.smallMotorCost != null ? ', small motor cost' : '', tableEditValues.honeycombMotorCost != null ? ', honeycomb motor cost' : '', tableEditValues.solarCost !== null ? ', solar cost' : '', tableEditValues.taxRate !== null ? ', tax rate' : '', (tableEditValues.otherExpenses !== null || tableEditValues.otherExpensesLabel !== null) ? ', other expenses' : '', Object.keys(tableEditValues.groupEdits || {}).length > 0 ? `, ${Object.keys(tableEditValues.groupEdits).length} window edit${Object.keys(tableEditValues.groupEdits).length > 1 ? 's' : ''}` : '', (tableEditValues.deletedRoomIds || new Set()).size > 0 ? `, ${(tableEditValues.deletedRoomIds || new Set()).size} room(s) removed` : '', (tableEditValues.deletedGroupKeys || new Set()).size > 0 ? `, ${(tableEditValues.deletedGroupKeys || new Set()).size} window group(s) removed` : '', Object.keys(tableEditValues.fabricEdits || {}).length > 0 ? `, ${Object.keys(tableEditValues.fabricEdits).length} room fabric${Object.keys(tableEditValues.fabricEdits).length > 1 ? 's' : ''}` : '', tableEditValues.hubEdits ? ', hub' : '', Array.isArray(tableEditValues.motorOnlyEdits) ? ', motor-only items' : ''].join('').replace(/^, /, '')}{editingTableField && activeEditText !== '' ? ' (still typing...)' : ''})
                 </p>
               </div>
 
@@ -1060,6 +1082,8 @@ export default function QuoteDetailScreen({
                       effectiveTableEditValues = { ...tableEditValues, motorCost: parsed };
                     } else if (editingTableField === 'smallMotorCost') {
                       effectiveTableEditValues = { ...tableEditValues, smallMotorCost: parsed };
+                    } else if (editingTableField === 'honeycombMotorCost') {
+                      effectiveTableEditValues = { ...tableEditValues, honeycombMotorCost: parsed };
                     } else if (editingTableField === 'solarCost') {
                       effectiveTableEditValues = { ...tableEditValues, solarCost: parsed };
                     } else if (editingTableField === 'tax') {
@@ -1138,6 +1162,7 @@ export default function QuoteDetailScreen({
                   }, pruned.keyMap),
                   motorCost: typeof effectiveTableEditValues.motorCost === 'number' ? effectiveTableEditValues.motorCost : selectedQuote.editedPrices?.motorCost,
                   smallMotorCost: typeof effectiveTableEditValues.smallMotorCost === 'number' ? effectiveTableEditValues.smallMotorCost : selectedQuote.editedPrices?.smallMotorCost,
+                  honeycombMotorCost: typeof effectiveTableEditValues.honeycombMotorCost === 'number' ? effectiveTableEditValues.honeycombMotorCost : selectedQuote.editedPrices?.honeycombMotorCost,
                   solarCost: typeof effectiveTableEditValues.solarCost === 'number' ? effectiveTableEditValues.solarCost : selectedQuote.editedPrices?.solarCost,
                   taxRate: typeof effectiveTableEditValues.taxRate === 'number' ? effectiveTableEditValues.taxRate : selectedQuote.editedPrices?.taxRate,
                   // ✅ NEW: Other Expenses - same carry-forward pattern as
@@ -1174,7 +1199,7 @@ export default function QuoteDetailScreen({
                 setEditingTableField(null);
 
                 // Reset edit values for next time
-                setTableEditValues({ perWindowPrices: {}, motorCost: null, smallMotorCost: null, solarCost: null, taxRate: null, otherExpenses: null, otherExpensesLabel: null, groupEdits: {}, deletedRoomIds: new Set(), deletedGroupKeys: new Set(), addedGroups: {}, hubEdits: null, motorOnlyEdits: null, fabricEdits: {}, clearedPriceKeys: new Set() });
+                setTableEditValues({ perWindowPrices: {}, motorCost: null, smallMotorCost: null, honeycombMotorCost: null, solarCost: null, taxRate: null, otherExpenses: null, otherExpensesLabel: null, groupEdits: {}, deletedRoomIds: new Set(), deletedGroupKeys: new Set(), addedGroups: {}, hubEdits: null, motorOnlyEdits: null, fabricEdits: {}, clearedPriceKeys: new Set() });
                 setActiveEditText('');
                 setActiveEditTextMax('');
                 setPriceEditMode('fixed');

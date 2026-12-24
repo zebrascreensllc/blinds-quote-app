@@ -38,6 +38,12 @@ export const honeycombFabricNames = (fabricText) => (
   [...new Set(splitFabrics(fabricText).map(f => findHoneycombFabric(f)?.name).filter(Boolean))].join(', ')
 );
 
+/** Cell sizes in mm the supplier lists for a honeycomb fabric: ['26'], or ['38', '45'] for a "38 / 45 mm" one. [] if unknown. */
+export const honeycombCellSizes = (number) => {
+  const m = /^([\d /]+) mm /.exec(findHoneycombFabric(number)?.name || '');
+  return m ? m[1].split('/').map(s => s.trim()) : [];
+};
+
 // ---- Which blinds are honeycomb --------------------------------------------
 const typesOf = (room) => (Array.isArray(room && room.blindTypes) ? room.blindTypes : []);
 /** The room is a honeycomb, or honeycomb is one of the types it is choosing between. */

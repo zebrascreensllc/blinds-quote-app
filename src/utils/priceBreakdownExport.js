@@ -1,3 +1,4 @@
+import { HONEYCOMB_MOTOR_LABEL } from './honeycombMotor';
 import ExcelJS from 'exceljs';
 import { formatMoney, formatPrice } from './formatters';
 import { buildInvoiceLineItems, computeInvoiceTotals } from './invoiceExport';
@@ -76,6 +77,7 @@ export async function generatePriceBreakdownExcel(quote) {
   ws.addRow([]);
   if (totals.motorCount > 0) summaryRow(`Motor windows ${totals.motorCount} x $${formatMoney(totals.effectiveMotorCost)}`, `$${formatMoney(totals.motorGrandTotal)}`);
   if (totals.smallMotorCount > 0) summaryRow(`Motor with remote windows ${totals.smallMotorCount} x $${formatMoney(totals.effectiveSmallMotorCost)}`, `$${formatMoney(totals.smallMotorGrandTotal)}`);
+  if (totals.honeycombMotorCount > 0) summaryRow(`${HONEYCOMB_MOTOR_LABEL} ${totals.honeycombMotorCount} x $${formatMoney(totals.effectiveHoneycombMotorCost)}`, `$${formatMoney(totals.honeycombMotorGrandTotal)}`);
   if (totals.solarCount > 0) summaryRow(`Solar windows ${totals.solarCount} x $${formatMoney(totals.effectiveSolarCost)}`, `$${formatMoney(totals.solarGrandTotal)}`);
   if (quote.hub?.included) {
     const hubLabel = quote.hub.quantity > 1 ? `Hub ${quote.hub.quantity} x $${formatMoney(quote.hub.price)}` : 'Hub';
@@ -95,7 +97,8 @@ export async function generatePriceBreakdownExcel(quote) {
   }, quote.pricing || null);
   if (options) {
     const grand = optionGrandTotals(options, {
-      motorGrandTotal: totals.motorGrandTotal, smallMotorGrandTotal: totals.smallMotorGrandTotal, solarGrandTotal: totals.solarGrandTotal,
+      motorGrandTotal: totals.motorGrandTotal, smallMotorGrandTotal: totals.smallMotorGrandTotal, honeycombMotorGrandTotal: totals.honeycombMotorGrandTotal,
+      motorPrices: { regular: totals.effectiveMotorCost, small: totals.effectiveSmallMotorCost, honeycomb: totals.effectiveHoneycombMotorCost }, solarGrandTotal: totals.solarGrandTotal,
       hubTotal: totals.hubTotal, motorOnlyTotal: totals.motorOnlyTotal, taxRate: totals.taxRate, otherExpenses: totals.otherExpensesAmount
     });
     ws.addRow([]);
