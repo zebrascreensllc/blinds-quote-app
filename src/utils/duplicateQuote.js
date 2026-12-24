@@ -87,6 +87,6 @@ export function duplicateFormData(quote, client, today = new Date().toISOString(
 export function hasHandSetPrices(quote) {
   const p = (quote && quote.editedPrices) || {};
   return Object.values(p.perWindowPrices || {}).some(v => v != null)
-    || ['motorCost', 'smallMotorCost', 'solarCost', 'taxRate'].some(k => p[k] != null)
+    || ['motorCost', 'smallMotorCost', 'honeycombMotorCost', 'solarCost', 'taxRate'].some(k => p[k] != null)
     || (p.otherExpenses && p.otherExpenses.amount > 0) || false;
 }

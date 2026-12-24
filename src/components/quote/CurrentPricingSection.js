@@ -5,6 +5,10 @@ import { SALES_TAX_RATE } from '../../utils/constants';
 import { formatPrice, formatMoney, isRangeOverride, formatPriceOverride, filterNumericText, normalizeSizeText, sizeTextProblem, taxPercentProblem } from '../../utils/formatters';
 import { motorStepperInfo, savedGroupQty, hasBadQty } from '../../utils/quoteGroups';
 import { CASSETTE_OPTIONS, quoteCassetteLabel, hasChosenCassette, CASSETTE_UPGRADE_PER_SQM } from '../../utils/cassette';
+import { isHoneycombRoom, isOnlyHoneycombRoom, honeycombStyleOf, honeycombStyleLabel, isStyleUnavailable } from '../../utils/honeycomb';
+import { HONEYCOMB_MOTOR_LABEL } from '../../utils/honeycombMotor';
+import HoneycombTypeSelect from '../HoneycombTypeSelect';
+import FabricInfo from '../FabricInfo';
 import { calculateGroupQuote, getBlindTypeFromFabric, estimateBlindTypes } from '../../utils/pricing';
 import MotorOnlyItemsEditor from './MotorOnlyItemsEditor';
 
@@ -45,6 +49,9 @@ export default function CurrentPricingSection({
   smallMotorCount,
   smallMotorGrandTotal,
   effectiveSmallMotorCost,
+  honeycombMotorCount,
+  honeycombMotorGrandTotal,
+  effectiveHoneycombMotorCost,
   hubTotal,
   effectiveHub,
   onHubChange,
@@ -329,9 +336,30 @@ export default function CurrentPricingSection({
                           )}
                           </div>
                         </div>
+                        {/* Honeycomb type: pending like every other edit on this card. */}
+                        {isHoneycombRoom(room) && (
+                          <HoneycombTypeSelect
+                            value={honeycombStyleOf(group)}
+                            onChange={(value) => setTableEditValues({ ...tableEditValues, groupEdits: { ...(tableEditValues.groupEdits || {}), [priceKey]: { ...groupEditForRow, honeycombStyle: value } } })}
+                            style={{ flexBasis: '100%', marginBottom: 0 }}
+                          />
+                        )}
+                        {isHoneycombRoom(room) && <FabricInfo fabricText={room.fabricInput} style={{ flexBasis: '100%', marginBottom: 0, boxSizing: 'border-box' }} />}
+                        {isHoneycombRoom(room) && fabricNumbers.some(f => isStyleUnavailable(f, group)) && (
+                          <span style={{ flexBasis: '100%', fontSize: '11px', color: '#f87171' }}>
+                            ⚠️ This fabric is not made in {honeycombStyleLabel(group)}. Change the type or the fabric.
+                          </span>
+                        )}
+                        {groupEditForRow.honeycombStyle !== undefined && (hasSavedPrice || hasPendingPrice) && (
+                          <span style={{ flexBasis: '100%', fontSize: '10px', color: '#fbbf24' }}>
+                            This window's price was set by hand, so it stays as it is. Change the price if this type should cost more or less.
+                          </span>
+                        )}
                         {/* Cassette - same choices as Supplier Measurements; carried
                             onto the supplier sheet. Every change writes straight to the
-                            pending edits (no separate confirm), so Save never drops it. */}
+                            pending edits (no separate confirm), so Save never drops it.
+                            A honeycomb has no cassette. */}
+                        {!isOnlyHoneycombRoom(room) && (
                         <div style={{ flexBasis: '100%' }}>
                           <div style={{ fontSize: '10px', color: '#888', marginBottom: '3px', fontWeight: 'bold' }}>CASSETTE</div>
                           <div style={{ color: isCassetteEdited ? '#ffcc00' : (hasChosenCassette(group) ? '#5eead4' : '#ccc') }}>
@@ -387,6 +415,7 @@ export default function CurrentPricingSection({
                           )}
                           </div>
                         </div>
+                        )}
                       </div>
                       {onStepMotor && (() => {
                         const info = motorStepperInfo(room, group);
@@ -628,51 +657,55 @@ export default function CurrentPricingSection({
                 );
               })()}
 
-              {smallMotorCount > 0 && (() => {
-                const isEditingSmall = editingTableField === 'smallMotorCost';
-                const isSmallEdited = typeof tableEditValues.smallMotorCost === 'number' || typeof selectedQuote.editedPrices?.smallMotorCost === 'number';
+              {/* Motors with their own price: one line each, same editor. */}
+              {[
+                { field: 'smallMotorCost', name: 'Small motor', count: smallMotorCount, total: smallMotorGrandTotal, each: effectiveSmallMotorCost, hint: 'Set a window to Small motor with its TYPE ✏️.' },
+                { field: 'honeycombMotorCost', name: HONEYCOMB_MOTOR_LABEL, count: honeycombMotorCount, total: honeycombMotorGrandTotal, each: effectiveHoneycombMotorCost, hint: 'Honeycomb windows, whichever motor is picked.' }
+              ].filter(line => line.count > 0).map(({ field, name, count, total, each, hint }) => {
+                const isEditingLine = editingTableField === field;
+                const isLineEdited = typeof tableEditValues[field] === 'number' || typeof selectedQuote.editedPrices?.[field] === 'number';
                 return (
-                  <div style={{ background: '#3a2a2a', borderRadius: '8px', padding: '10px 12px', marginBottom: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                  <div key={field} style={{ background: '#3a2a2a', borderRadius: '8px', padding: '10px 12px', marginBottom: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
                     <span style={{ color: '#aaa' }}>
-                        Small motor <span style={{ color: '#ffaa00', fontWeight: 'bold' }}>{smallMotorCount}</span> cost total:
-                        <span style={{ display: 'block', fontSize: '10px', color: '#777' }}>${formatMoney(effectiveSmallMotorCost)} each. Set a window to Small motor with its TYPE ✏️.</span>
+                        {name} <span style={{ color: '#ffaa00', fontWeight: 'bold' }}>{count}</span> cost total:
+                        <span style={{ display: 'block', fontSize: '10px', color: '#777' }}>${formatMoney(each)} each. {hint}</span>
                     </span>
                         <button
                           onClick={() => {
-                            if (isEditingSmall) {
+                            if (isEditingLine) {
                               const parsed = parseFloat(activeEditText);
                               if (activeEditText !== '' && !isNaN(parsed)) {
-                                setTableEditValues({...tableEditValues, smallMotorCost: parsed});
+                                setTableEditValues({...tableEditValues, [field]: parsed});
                               }
                               setEditingTableField(null);
                               setActiveEditText('');
                               setActiveEditTextMax('');
                               setPriceEditMode('fixed');
                             } else {
-                              setEditingTableField('smallMotorCost');
-                              setActiveEditText(formatMoney(effectiveSmallMotorCost));
+                              setEditingTableField(field);
+                              setActiveEditText(formatMoney(each));
                             }
                           }}
-                          style={{ padding: '2px 6px', borderRadius: '3px', background: isEditingSmall ? '#10b981' : '#666', color: '#fff', border: 'none', cursor: 'pointer', fontWeight: 'bold', fontSize: '12px' }}
+                          style={{ padding: '2px 6px', borderRadius: '3px', background: isEditingLine ? '#10b981' : '#666', color: '#fff', border: 'none', cursor: 'pointer', fontWeight: 'bold', fontSize: '12px' }}
                         >
-                          {isEditingSmall ? 'Done' : '✏️'}
+                          {isEditingLine ? 'Done' : '✏️'}
                         </button>
-                    {isEditingSmall ? (
+                    {isEditingLine ? (
                       <input
                         type="text"
                         inputMode="decimal"
-                        aria-label="Small motor price each"
+                        aria-label={`${name} price each`}
                         value={activeEditText}
                         onChange={(e) => setActiveEditText(filterNumericText(e.target.value))}
                         style={{ width: '55px', padding: '2px', borderRadius: '4px', fontSize: '12px', background: '#1a1a1a', border: '1px solid #d4af37', color: 'white' }}
                         autoFocus
                       />
                     ) : (
-                      <span style={{ color: isSmallEdited ? '#ffcc00' : '#fff', fontWeight: 'bold' }}>${formatMoney(smallMotorGrandTotal)}</span>
+                      <span style={{ color: isLineEdited ? '#ffcc00' : '#fff', fontWeight: 'bold' }}>${formatMoney(total)}</span>
                     )}
                   </div>
                 );
-              })()}
+              })}
 
               {solarCount > 0 && (() => {
                 const isEditingSolar = editingTableField === 'solarCost';
@@ -778,7 +811,7 @@ export default function CurrentPricingSection({
                 </button>
               )}
 
-              {(motorCount > 0 || smallMotorCount > 0 || solarCount > 0 || effectiveHub?.included || motorOnlyGrandTotal > 0) && (
+              {(motorCount > 0 || smallMotorCount > 0 || honeycombMotorCount > 0 || solarCount > 0 || effectiveHub?.included || motorOnlyGrandTotal > 0) && (
                 <div style={{ background: '#2a2a3a', borderRadius: '8px', padding: '10px 12px', marginBottom: '8px', display: 'flex', justifyContent: 'space-between', fontWeight: 'bold' }}>
                   <span style={{ color: '#ccc' }}>Subtotal (before tax):</span>
                   <span style={{ color: '#ccc' }}>{formatPrice(subtotalMin, subtotalMax)}</span>

@@ -1,3 +1,5 @@
+import { HONEYCOMB_FABRICS } from './honeycombData';
+
 const PRICING_DATA = {
   'Roller': [
     {'number': '82086K', 'manual': 14.91, 'cordless': 18.12},
@@ -505,7 +507,10 @@ const PRICING_DATA = {
     {'number': '82005A1', 'roller_manual': 15.85, 'roman_manual': 17.0},
     {'number': '82005A2', 'roller_manual': 17.0, 'roman_manual': 18.15},
     {'number': '82005A3', 'roller_manual': 17.0, 'roman_manual': 18.15}
-  ]
+  ],
+  // Priced by utils/honeycomb.js (the price also depends on Standard / Top to
+  // Bottom / Day & Night). The other blind types' estimates never read it.
+  'Honeycomb': HONEYCOMB_FABRICS
 };
 
 export { PRICING_DATA };

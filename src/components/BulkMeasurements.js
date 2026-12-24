@@ -39,6 +39,9 @@ import { sheetToExcelBuffer, combinedSheetsToExcelBuffer } from '../utils/xlsxEx
 // (the original Supplier Measurements feature is intentionally untouched).
 import { isFabricValid, findDiscontinuedFabrics, findClosestFabricMatch, getBlindTypeFromFabric } from '../utils/pricing';
 import { PRICING_DATA } from '../data/pricingData';
+import { HONEYCOMB, hasHoneycombFabric, looksLikeHoneycombFabric, isHoneycombRow, isStyleUnavailable, honeycombStyleLabel } from '../utils/honeycomb';
+import { KEEP_STYLE } from './HoneycombTypeSelect';
+import { fabricLines, honeycombConfirmMessage } from '../utils/fabricInfo';
 
 // Same identity/export-naming convention as SupplierMeasurements.js.
 const exportFileLabel = (sheet) => (sheet.clientNames?.length ? sheet.clientNames.join('_') : (sheet.address || 'measurements'));
@@ -84,6 +87,7 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
   const [mountSelectedRowIds, setMountSelectedRowIds] = useState(new Set());
 
   const [bulkFabricInput, setBulkFabricInput] = useState('');
+  const [bulkHoneycombStyle, setBulkHoneycombStyle] = useState(KEEP_STYLE);
   const [bulkMotorValue, setBulkMotorValue] = useState(DEFAULT_MOTOR_TYPE);
   const [bulkMotorCustomText, setBulkMotorCustomText] = useState('');
   const [bulkSolarValue, setBulkSolarValue] = useState('');
@@ -502,10 +506,25 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
     // actually found in the catalog - an unrecognized/typo'd fabric (the
     // confirm-anyway path above) leaves the row's existing Blind Type alone
     // rather than guessing.
-    const detectedType = getBlindTypeFromFabric(value, PRICING_DATA);
-    const newRows = activeSheet.rows.map(r => (fabricSelectedRowIds.has(r.id) && !isMotorOnlyRow(r) ? { ...r, fabricNumber: value, blindType: detectedType || r.blindType } : r));
-    updateActiveSheet(sheet => ({ ...sheet, rows: newRows, updatedDate: new Date().toISOString() }));
+    const detectedType = getBlindTypeFromFabric(value, PRICING_DATA) || (looksLikeHoneycombFabric(value) ? HONEYCOMB : null);
+    // A honeycomb fabric can set the honeycomb type at the same time.
+    const stylePatch = hasHoneycombFabric(value) && bulkHoneycombStyle !== KEEP_STYLE ? { honeycombStyle: bulkHoneycombStyle } : {};
+    const newRows = activeSheet.rows.map(r => (fabricSelectedRowIds.has(r.id) && !isMotorOnlyRow(r) ? { ...r, fabricNumber: value, blindType: detectedType || r.blindType, ...stylePatch } : r));
+    const notMade = newRows.find(r => fabricSelectedRowIds.has(r.id) && isHoneycombRow(r) && isStyleUnavailable(value, r));
+    if (notMade) {
+      alert(`The supplier doesn't make ${value} in ${honeycombStyleLabel(notMade)} (${getLocationLabel(notMade)}).\n\nChoose another fabric or honeycomb type.`);
+      return;
+    }
     const count = fabricSelectedRowIds.size;
+    // Cell sizes are only compared within the same job: a combined sheet can
+    // hold several clients.
+    const jobOf = (r) => r.sourceQuoteId || (r.clientName || '').trim();
+    const jobs = new Set(activeSheet.rows.filter(r => fabricSelectedRowIds.has(r.id)).map(jobOf));
+    const others = activeSheet.rows.filter(r => !fabricSelectedRowIds.has(r.id) && !isMotorOnlyRow(r) && jobs.has(jobOf(r)))
+      .map(r => ({ name: getLocationLabel(r), fabricText: r.fabricNumber }));
+    const question = honeycombConfirmMessage(value, others, `${count} window${count > 1 ? 's' : ''}`);
+    if (question && !window.confirm(question)) return;
+    updateActiveSheet(sheet => ({ ...sheet, rows: newRows, updatedDate: new Date().toISOString() }));
     setFabricSelectedRowIds(new Set());
     // ✅ FIX: this was the only bulk-assign tool in this file whose input
     // never cleared after a successful apply - both fabric bulk-assign
@@ -519,7 +538,8 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
     // fabric you actually meant, and easy to mistake for "the change didn't
     // take" when you look at the row afterward.
     setBulkFabricInput('');
-    alert(`Applied "${value}" to ${count} window${count > 1 ? 's' : ''}. Any room with more than one fabric number will show a warning below.`);
+    setBulkHoneycombStyle(KEEP_STYLE);
+    alert(`Applied ${fabricLines(value).join(', ')} to ${count} window${count > 1 ? 's' : ''}. Any room with more than one fabric number will show a warning below.`);
   };
 
   // ---- Bulk motor tool ----
@@ -679,7 +699,7 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
     if (bulkCassetteValue === 'Custom' && !bulkCassetteCustomText.trim()) { alert('Describe the custom cassette first.'); return; }
 
     const newRows = activeSheet.rows.map(r => {
-      if (!cassetteSelectedRowIds.has(r.id) || isMotorOnlyRow(r)) return r;
+      if (!cassetteSelectedRowIds.has(r.id) || isMotorOnlyRow(r) || isHoneycombRow(r)) return r;
       return {
         ...r,
         cassette: bulkCassetteValue,
@@ -919,6 +939,8 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
       showFabricTool={showFabricTool}
       setShowFabricTool={setShowFabricTool}
       bulkFabricInput={bulkFabricInput}
+      bulkHoneycombStyle={bulkHoneycombStyle}
+      setBulkHoneycombStyle={setBulkHoneycombStyle}
       setBulkFabricInput={setBulkFabricInput}
       fabricSelectedRowIds={fabricSelectedRowIds}
       setFabricSelectedRowIds={setFabricSelectedRowIds}

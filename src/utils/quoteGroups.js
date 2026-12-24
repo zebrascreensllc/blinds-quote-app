@@ -158,6 +158,8 @@ const sameSizeFamily = (a, b) =>
   && norm(a.mount || 'Inside') === norm(b.mount || 'Inside')
   && (a.surchargeOverride ?? null) === (b.surchargeOverride ?? null)
   // Different cassettes are different windows: never merge them.
+  // ...and so are different honeycomb types.
+  && norm(a.honeycombStyle) === norm(b.honeycombStyle)
   && norm(a.cassette) === norm(b.cassette) && norm(a.cassetteCustomText) === norm(b.cassetteCustomText);
 
 // Groups of the same room with the same size/mount (they differ only in Motor/Manual/Solar).

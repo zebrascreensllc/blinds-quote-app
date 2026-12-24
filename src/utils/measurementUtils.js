@@ -12,6 +12,7 @@
 import { parseUnits } from './formatters';
 import { DEFAULT_CASSETTE, cassetteFromQuoteGroup } from './cassette';
 import { isSmallMotor, SMALL_MOTOR_SHEET_TYPE } from './smallMotor';
+import { isHoneycombRow, isStyleUnavailable, honeycombStyleOf, honeycombStyleLabel, blindTypeWithStyle } from './honeycomb';
 import { quoteMotorOnlyItems, motorOnlySheetType, MOTOR_ONLY_BLIND_TYPE, DEFAULT_MOTOR_ONLY_KIND, isMotorOnlyKind } from './motorOnly';
 
 // Motor-only rows (a motor sold with no blind, see utils/motorOnly.js):
@@ -549,6 +550,9 @@ export function expandQuoteIntoRows(quote, options = {}) {
           width: prefillMeasurements ? String(group.width ?? '') : '',
           height: prefillMeasurements ? String(group.height ?? '') : '',
           blindType,
+          // Carried even while the room is still choosing between types, so it
+          // is there if a honeycomb fabric is picked on the sheet.
+          honeycombStyle: honeycombStyleOf(group),
           sourceQuoteId: quote.id,
           sourceQuoteName: quote.quoteName || '',
           sourceRoomId: room.id,
@@ -644,6 +648,7 @@ export function createBlankMeasurementRow({ clientName = '', locationBase = '' }
     width: '',
     height: '',
     blindType: 'Roller',
+    honeycombStyle: '',
     sourceQuoteId: null,
     sourceQuoteName: '',
     sourceRoomId: null,
@@ -737,6 +742,7 @@ export function getIncompleteFields(row) {
   if (!row.width.trim()) missing.push('width');
   if (!row.height.trim()) missing.push('height');
   if (!row.fabricNumber.trim()) missing.push('fabric');
+  if (isHoneycombRow(row) && isStyleUnavailable(row.fabricNumber, row)) missing.push(`a fabric that is made in ${honeycombStyleLabel(row)}`);
   // A motorized window needs EITHER a remote group OR an explicit "No remote"
   // (noRemote) - the second exists so a motor that genuinely has no remote
   // doesn't block the export forever waiting for a group it will never get.
@@ -817,20 +823,24 @@ export function buildRowExportFields(row, idx, remoteLabels) {
     motorType,
     // Explicit "No remote" so the supplier can tell "deliberately none" from a blank.
     remote: remoteLabels[row.id] || (isMotor && row.noRemote ? 'No remote' : ''),
-    cassette,
+    // A honeycomb has no S1 / V3 / S3 cassette. The row keeps its own value in
+    // case the window goes back to a roller or zebra fabric.
+    cassette: isHoneycombRow(row) ? '' : cassette,
     mount: mountDisplay(row),
     // Upper case for the supplier, whatever case it was typed in (an older
     // quote typed "83003l" sent "83003l").
     fabricNumber: String(row.fabricNumber || '').trim().toUpperCase(),
     width: row.width,
     height: row.height,
-    blindType: row.blindType || '',
+    // "Honeycomb - Day & Night": the type is always written out for the supplier.
+    blindType: blindTypeWithStyle(row.blindType || '', row, { supplier: true }),
     // Flags for anything the export should visually highlight - kept here,
     // next to the values themselves, so the two stay consistent by
     // construction rather than by two people remembering the same rule.
     hasComment: !!(row.comment && row.comment.trim()),
     hasMotorVariant: variants.length > 0,
-    hasNonDefaultMount: row.mount !== DEFAULT_MOUNT
+    hasNonDefaultMount: row.mount !== DEFAULT_MOUNT,
+    hasHoneycombVariant: isHoneycombRow(row) && honeycombStyleOf(row) !== ''
   };
 }
 

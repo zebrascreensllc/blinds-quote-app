@@ -1,7 +1,9 @@
 import { PRICING_DATA } from '../data/pricingData';
 import { cassetteUpgradePerSqm } from './cassette';
 import { parseUnits } from './formatters';
-import { isSmallMotor, smallMotorClientCost, smallMotorSupplierCost } from './smallMotor';
+import { HONEYCOMB, findHoneycombFabric, looksLikeHoneycombFabric, honeycombPrice, honeycombPrices, honeycombBlindCost } from './honeycomb';
+import { smallMotorClientCost } from './smallMotor';
+import { motorKind, motorSupplierCost, honeycombMotorClientCost } from './honeycombMotor';
 import { quoteMotorOnlyTotal, motorOnlySupplierTotal } from './motorOnly';
 
 // Width surcharge based on inches
@@ -48,7 +50,8 @@ export const isFabricValid = (fabricNum, fabricData = null) => {
     const fabric = data[type].find(f => (f.number || '').toUpperCase() === searchNum);
     if (fabric) return true;
   }
-  return false;
+  // A price list saved on a quote before honeycomb existed doesn't have it.
+  return !!findHoneycombFabric(searchNum);
 };
 
 // Plain edit-distance between two strings - used only by
@@ -105,6 +108,7 @@ export const getFabricPrice = (fabricNum, blindType, cordless, fabricData = null
   const searchNum = (fabricNum || '').toUpperCase();
   
   for (const type of Object.keys(data)) {
+    if (type === HONEYCOMB) continue; // priced by honeycombPrice (needs the window's type)
     const fabric = data[type].find(f => (f.number || '').toUpperCase() === searchNum);
     if (fabric) {
       if (type === 'Bamboo') {
@@ -127,7 +131,8 @@ export const getMaxPriceForBlindType = (blindType, cordless, fabricData = null) 
   let maxPrice = 0;
   
   Object.keys(data).forEach(type => {
-    if (Array.isArray(data[type])) {
+    // Honeycomb never sets the fallback price of a roller, zebra... blind.
+    if (type !== HONEYCOMB && Array.isArray(data[type])) {
       data[type].forEach(fabric => {
         if (type === 'Bamboo') {
           if (blindType === 'Bamboo (Roller)' && fabric.roller_manual) {
@@ -152,11 +157,17 @@ export const getMaxPriceForBlindType = (blindType, cordless, fabricData = null) 
 // which only quotes saved with ESTIMATE_BY_BLIND_TYPE use (see
 // calculateGroupCost). Once a fabric is set, the single detected type is passed
 // as before.
-export const estimateBlindTypes = (room, fabricNumbers, actualBlindType) => (
-  fabricNumbers.length === 0 && Array.isArray(room?.blindTypes) && room.blindTypes.length > 0
-    ? room.blindTypes
-    : actualBlindType
-);
+//
+// Honeycomb (2026-12-24) is only priced as a honeycomb when the ROOM is one
+// (its blindTypes, set whenever a fabric or type is applied). A quote saved
+// before honeycomb was in the app that has a 93xxx number typed in it is still a
+// "Roller" room, so it keeps the price it was saved with.
+export const estimateBlindTypes = (room, fabricNumbers, actualBlindType) => {
+  const roomTypes = Array.isArray(room?.blindTypes) ? room.blindTypes : [];
+  if (fabricNumbers.length === 0) return roomTypes.length > 0 ? roomTypes : actualBlindType;
+  if (roomTypes.includes(HONEYCOMB)) return [...new Set([actualBlindType, ...roomTypes])];
+  return actualBlindType === HONEYCOMB ? (roomTypes[0] || 'Roller') : actualBlindType;
+};
 
 // Every fabric price for one selected blind type (manual or cordless; Bamboo
 // has separate roller/roman columns). Unknown type -> [].
@@ -172,6 +183,29 @@ const pricesForBlindType = (fabricData, blindType, cordless) => {
     });
   }
   return out;
+};
+
+// Cost of a window that is a honeycomb, or is choosing between honeycomb and
+// another type. A honeycomb has its own price list, minimum area and wide-blind
+// rule (utils/honeycomb.js) and no cassette or fabric wrap; freight and misc
+// are the same as every other blind.
+const honeycombGroupCost = (group, fabricNumbers, blindTypes, { fabricData, cordless, width, height, quantity, perWindow, otherCost }) => {
+  const honeyCost = price => (honeycombBlindCost(width, height, price) + perWindow) * quantity;
+  const costs = [];
+  if (fabricNumbers.length === 0) {
+    blindTypes.forEach(bt => {
+      if (bt === HONEYCOMB) honeycombPrices(group).forEach(p => costs.push(honeyCost(p)));
+      else pricesForBlindType(fabricData, bt, cordless).forEach(p => costs.push(otherCost(p)));
+    });
+    return { minCost: Math.min(...costs), maxCost: Math.max(...costs), isRange: true };
+  }
+  const otherType = blindTypes.find(bt => bt !== HONEYCOMB);
+  fabricNumbers.forEach(num => {
+    // An unknown number is a honeycomb unless the room also has another type.
+    if (looksLikeHoneycombFabric(num) || !otherType) costs.push(honeyCost(honeycombPrice(num, group)));
+    else costs.push(otherCost(getFabricPrice(num, otherType, cordless, fabricData) || getMaxPriceForBlindType(otherType, cordless, fabricData)));
+  });
+  return { minCost: Math.min(...costs), maxCost: Math.max(...costs), isRange: costs.length > 1 };
 };
 
 export const calculateGroupCost = (group, fabricNumbers, blindTypeArg, pricing = null) => {
@@ -195,6 +229,14 @@ export const calculateGroupCost = (group, fabricNumbers, blindTypeArg, pricing =
   // calculateGroupCost (totals, supplier cost, options, statistics) - gets it.
   const fabricWrapTotal = area * fabricWrapCost + area * cassetteUpgradePerSqm(group, p);
   
+  if (selectedBlindTypes.includes(HONEYCOMB)) {
+    return honeycombGroupCost(group, fabricNumbers, selectedBlindTypes, {
+      fabricData, cordless, width, height, quantity,
+      perWindow: miscExpense + shippingCost,
+      otherCost: price => (area * price + miscExpense + shippingCost + fabricWrapTotal) * quantity
+    });
+  }
+
   if (fabricNumbers.length === 0) {
     // ✅ FIX: with no exact fabric the estimate used to span EVERY fabric
     // category (Roller + Zebra + Roman + Bamboo), so ticking "Roller" or "Zebra"
@@ -207,7 +249,7 @@ export const calculateGroupCost = (group, fabricNumbers, blindTypeArg, pricing =
       selectedBlindTypes.forEach(bt => { allPrices = allPrices.concat(pricesForBlindType(fabricData, bt, cordless)); });
     }
     if (allPrices.length === 0) Object.keys(fabricData).forEach(type => {
-      if (Array.isArray(fabricData[type])) {
+      if (type !== HONEYCOMB && Array.isArray(fabricData[type])) {
         fabricData[type].forEach(fabric => {
           if (type === 'Bamboo') {
             if (blindType === 'Bamboo (Roller)' && fabric.roller_manual) {
@@ -309,10 +351,13 @@ export const calculateGroupQuote = (group, fabricNumbers, blindType, totalMotori
   
   if (group.controlType === 'Motor') {
     const remoteType = totalMotorizedInRoom > 6 ? p.REMOTE_16CH : p.REMOTE_6CH;
-    // A small motor has its own client price/supplier cost (utils/smallMotor.js).
-    const motorMargin = isSmallMotor(group)
-      ? smallMotorClientCost(p, null) - smallMotorSupplierCost(p)
-      : p.MOTOR_COST_CLIENT - p.MOTOR_COST_SUPPLIER;
+    // Small motors and honeycomb motors have their own client price and supplier
+    // cost (utils/smallMotor.js, utils/honeycombMotor.js).
+    const motorRoom = { blindTypes: [].concat(blindType), fabricInput: fabricNumbers.join(',') };
+    const motorClientCost = {
+      honeycomb: honeycombMotorClientCost(p, null), small: smallMotorClientCost(p, null), regular: p.MOTOR_COST_CLIENT
+    }[motorKind(motorRoom, group)];
+    const motorMargin = motorClientCost - motorSupplierCost(motorRoom, group, p);
     profitPerWindow += motorMargin - (remoteType / totalMotorizedInRoom);
   }
   
@@ -366,7 +411,7 @@ export const getBlindTypeFromFabric = (fabricNum, fabricData = null) => {
     const fabric = data[type].find(f => (f.number || '').toUpperCase() === searchNum);
     if (fabric) return type;
   }
-  return null;
+  return findHoneycombFabric(searchNum) ? HONEYCOMB : null;
 };
 
 // Get blind types from fabrics
@@ -415,6 +460,8 @@ export const autoDetectBlindTypes = (fabricInput, fabricData = null) => {
     const blindType = getBlindTypeFromFabric(fabricNum, data);
     if (blindType) {
       detectedTypes.add(blindType);
+    } else if (looksLikeHoneycombFabric(fabricNum)) {
+      detectedTypes.add(HONEYCOMB); // a 93xxx number not on the list yet
     }
   });
   
@@ -458,8 +505,8 @@ export const computeQuoteFinancials = (quote) => {
   const isRangeOverride = (v) => v !== null && typeof v === 'object' && typeof v.min === 'number' && typeof v.max === 'number';
 
   let totalMin = 0, totalMax = 0;
-  let fabricCost = 0, shippingCost = 0, motorSupplierCost = 0, remoteSupplierCost = 0, solarSupplierCost = 0;
-  let motorCount = 0, smallMotorCount = 0, solarCount = 0;
+  let fabricCost = 0, shippingCost = 0, motorSupplierTotal = 0, remoteSupplierCost = 0, solarSupplierCost = 0;
+  let motorCount = 0, smallMotorCount = 0, honeycombMotorCount = 0, solarCount = 0;
 
   rooms.forEach(room => {
     const fabricNumbers = (room.fabricInput || '').split(',').map(f => f.trim()).filter(f => f);
@@ -475,8 +522,10 @@ export const computeQuoteFinancials = (quote) => {
 
     room.windowGroups.forEach((group, groupIdx) => {
       const qty = parseInt(group.quantity) || 0;
-      if (isSmallMotor(group)) smallMotorCount += qty;
-      else if (group.controlType === 'Motor') motorCount += qty;
+      const kind = motorKind(room, group);
+      if (kind === 'honeycomb') honeycombMotorCount += qty;
+      else if (kind === 'small') smallMotorCount += qty;
+      else if (kind === 'regular') motorCount += qty;
       if (group.solar) solarCount += qty;
 
       const q = calculateGroupQuote(group, fabricNumbers, estimateBlindTypes(room, fabricNumbers, actualBlindType), motorizedCount, storedPricing);
@@ -489,7 +538,7 @@ export const computeQuoteFinancials = (quote) => {
       fabricCost += (avgGroupCost - shippingForGroup);
       if (group.controlType === 'Motor') {
         const remoteType = motorizedCount > 6 ? (storedPricing?.REMOTE_16CH ?? 10) : (storedPricing?.REMOTE_6CH ?? 7);
-        motorSupplierCost += (isSmallMotor(group) ? smallMotorSupplierCost(storedPricing) : (storedPricing?.MOTOR_COST_SUPPLIER ?? 50)) * quantityForCost;
+        motorSupplierTotal += motorSupplierCost(room, group, storedPricing) * quantityForCost;
         remoteSupplierCost += (remoteType / motorizedCount) * quantityForCost;
       }
       if (group.solar) {
@@ -519,8 +568,9 @@ export const computeQuoteFinancials = (quote) => {
   const effectiveMotorCost = typeof quote.editedPrices?.motorCost === 'number' ? quote.editedPrices.motorCost : defaultMotorCostClient;
   const defaultSolarCostClient = storedPricing?.SOLAR_COST_CLIENT || 40;
   const effectiveSolarCost = typeof quote.editedPrices?.solarCost === 'number' ? quote.editedPrices.solarCost : defaultSolarCostClient;
-  // Regular motors and small motors are separate lines, each at its own price.
-  const motorGrandTotal = motorCount * effectiveMotorCost + smallMotorCount * smallMotorClientCost(storedPricing, quote.editedPrices);
+  // Regular, small and honeycomb (dual) motors are separate lines, each at its own price.
+  const motorGrandTotal = motorCount * effectiveMotorCost + smallMotorCount * smallMotorClientCost(storedPricing, quote.editedPrices)
+    + honeycombMotorCount * honeycombMotorClientCost(storedPricing, quote.editedPrices);
   const solarGrandTotal = solarCount * effectiveSolarCost;
   // Hub has no known supplier-cost figure (unlike Motor/Solar), so it's only
   // added to revenue/profit, never to appGeneratedCosts - fabricating a
@@ -529,15 +579,15 @@ export const computeQuoteFinancials = (quote) => {
   // Motor-only items (no blinds): charged qty x price; their supplier cost
   // (assumed, see motorOnly.js) goes in with the other motor costs.
   const motorOnlyTotal = quoteMotorOnlyTotal(quote);
-  motorSupplierCost += motorOnlySupplierTotal(quote.motorOnlyItems, storedPricing);
+  motorSupplierTotal += motorOnlySupplierTotal(quote.motorOnlyItems, storedPricing);
 
   const appGeneratedCosts = {
     fabric: fabricCost,
     shipping: shippingCost,
-    motor: motorSupplierCost,
+    motor: motorSupplierTotal,
     remote: remoteSupplierCost,
     solar: solarSupplierCost,
-    total: fabricCost + shippingCost + motorSupplierCost + remoteSupplierCost + solarSupplierCost
+    total: fabricCost + shippingCost + motorSupplierTotal + remoteSupplierCost + solarSupplierCost
   };
 
   return {
@@ -551,6 +601,7 @@ export const computeQuoteFinancials = (quote) => {
     appEstimatedProfit: (totalMin + motorGrandTotal + solarGrandTotal + hubTotal + motorOnlyTotal) - appGeneratedCosts.total,
     motorCount,
     smallMotorCount,
+    honeycombMotorCount,
     solarCount,
     hubTotal,
     motorOnlyTotal
@@ -590,8 +641,11 @@ export const isOptionRoom = (room) => {
  * every other room (single type, or exact fabric) is priced as normal in all
  * options - which is also what "client chose X" leaves behind.
  *
- * Only the WINDOW part differs between options. Motor/solar/hub/tax/other
- * expenses are the same for every option - see optionGrandTotals.
+ * Motor/solar/hub/tax/other expenses are the same for every option - see
+ * optionGrandTotals - with one exception: a motor on a Top to Bottom / Day &
+ * Night honeycomb costs more than on any other blind. The quote's motor lines
+ * charge an undecided window as honeycomb, so byType[t].notHoneycombMotors
+ * counts the windows that would go back to the usual motor under option t.
  */
 export const estimateOptionTotals = (rooms, getOverride, storedPricing) => {
   if (!storedPricing || storedPricing.ESTIMATE_BY_BLIND_TYPE !== true) return null;
@@ -638,6 +692,10 @@ export const estimateOptionTotals = (rooms, getOverride, storedPricing) => {
         const w = roomIsOption && room.blindTypes.includes(t)
           ? windowFor([t])
           : windowFor(estimateBlindTypes(room, fabricNumbers, actualBlindType));
+        if (roomIsOption && room.blindTypes.includes(t) && t !== HONEYCOMB && motorKind(room, group) === 'honeycomb') {
+          const back = byType[t].notHoneycombMotors = byType[t].notHoneycombMotors || { regular: 0, small: 0 };
+          back[motorKind({ blindTypes: [t] }, group)] += parseInt(group.quantity) || 0;
+        }
         byType[t].windowMin += w.min;
         byType[t].windowMax += w.max;
         if (roomIsOption && room.blindTypes.includes(t) && !hasOverride) {
@@ -654,12 +712,17 @@ export const estimateOptionTotals = (rooms, getOverride, storedPricing) => {
  * Adds the parts that are identical for every option (motor, solar, hub, tax,
  * other expenses) onto each option's window total, in the same order the quote
  * screen does: tax applies to windows + motor + solar + hub; other expenses go
- * on after tax.
+ * on after tax. motorPrices ({ regular, small, honeycomb }, each) is needed for
+ * the honeycomb motor difference described above.
  */
-export const optionGrandTotals = (options, { motorGrandTotal = 0, smallMotorGrandTotal = 0, solarGrandTotal = 0, hubTotal = 0, motorOnlyTotal = 0, taxRate = 0, otherExpenses = 0 }) => {
+export const optionGrandTotals = (options, { motorGrandTotal = 0, smallMotorGrandTotal = 0, honeycombMotorGrandTotal = 0, motorPrices = null, solarGrandTotal = 0, hubTotal = 0, motorOnlyTotal = 0, taxRate = 0, otherExpenses = 0 }) => {
   const out = {};
   options.types.forEach(t => {
-    const addOns = motorGrandTotal + smallMotorGrandTotal + solarGrandTotal + hubTotal + motorOnlyTotal;
+    const back = options.byType[t].notHoneycombMotors;
+    const motorDifference = back && motorPrices
+      ? back.regular * (motorPrices.regular - motorPrices.honeycomb) + back.small * (motorPrices.small - motorPrices.honeycomb)
+      : 0;
+    const addOns = motorGrandTotal + smallMotorGrandTotal + honeycombMotorGrandTotal + motorDifference + solarGrandTotal + hubTotal + motorOnlyTotal;
     const subtotalMin = options.byType[t].windowMin + addOns;
     const subtotalMax = options.byType[t].windowMax + addOns;
     out[t] = {
