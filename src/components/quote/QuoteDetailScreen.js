@@ -4,6 +4,8 @@ import { BUSINESS_NAME, SALES_TAX_RATE, DEFAULT_HUB, getPricingSnapshot } from '
 import { formatMoney, formatPrice, isRangeOverride, parseUnits, normalizeSizeText, sizeTextProblem, sizeForDisplay, taxPercentProblem } from '../../utils/formatters';
 import { quoteNameForVersion } from '../../utils/quoteName';
 import { hasChosenCassette, quoteCassetteLabel, cassetteUpgradePerSqm } from '../../utils/cassette';
+import { HONEYCOMB, hasHoneycombFabric, honeycombRoomProblems, isHoneycombRoom, isOnlyHoneycombRoom, honeycombStyleLabel } from '../../utils/honeycomb';
+import HoneycombTypeSelect, { KEEP_STYLE } from '../HoneycombTypeSelect';
 import { isFabricValid, calculateGroupQuote, estimateBlindTypes, estimateOptionTotals, optionGrandTotals, isOptionRoom, computeQuoteFinancials, getBlindTypeFromFabric, autoDetectBlindTypes, getHubTotal, motorizedWindowsInRoom, findDiscontinuedFabrics, findClosestFabricMatch } from '../../utils/pricing';
 import { isSmallMotor, controlChoice, smallMotorClientCost, smallMotorSupplierCost } from '../../utils/smallMotor';
 import { sanitizeMotorOnlyItems, motorOnlyTotal, motorOnlyLabel, motorOnlySupplierTotal } from '../../utils/motorOnly';
@@ -16,7 +18,7 @@ import QuoteActionButtons from './QuoteActionButtons';
 import SheetCompareCard from './SheetCompareCard';
 import { hasSheetCompare } from '../../utils/sheetCompare';
 
-const BLIND_TYPES = ['Roller', 'Zebra', 'Roman', 'Bamboo (Roller)', 'Bamboo (Roman)'];
+const BLIND_TYPES = ['Roller', 'Zebra', 'Roman', 'Bamboo (Roller)', 'Bamboo (Roman)', HONEYCOMB];
 
 // Parses a version string safely - handles corrupted/missing versions.
 // Module-level (not defined inside the Save handler) so the render-time
@@ -107,6 +109,9 @@ export default function QuoteDetailScreen({
   const [bulkFabricInput, setBulkFabricInput] = useState('');
   const [bulkFabricMode, setBulkFabricMode] = useState('fabric');
   const [bulkFabricBlindTypes, setBulkFabricBlindTypes] = useState([]);
+  // Honeycomb type applied together with a honeycomb fabric / blind type.
+  const [bulkHoneycombStyle, setBulkHoneycombStyle] = useState(KEEP_STYLE);
+  const bulkIsHoneycomb = bulkFabricMode === 'fabric' ? hasHoneycombFabric(bulkFabricInput) : bulkFabricBlindTypes.includes(HONEYCOMB);
   // ✅ FIX: same class of bug as App.js's generateQuote() - "Save All
   // Changes & Create New Version" had no guard against repeated clicks
   // during a slow save, which could create multiple duplicate versions from
@@ -267,10 +272,25 @@ export default function QuoteDetailScreen({
       const newFabricEdits = { ...(tableEditValues.fabricEdits || {}) };
       fabricSelectedRoomIds.forEach(roomId => { newFabricEdits[roomId] = edit; });
 
+      // The chosen honeycomb type goes on every window of the selected rooms.
+      const newGroupEdits = { ...(tableEditValues.groupEdits || {}) };
+      if (bulkIsHoneycomb && bulkHoneycombStyle !== KEEP_STYLE) {
+        effectiveRooms.filter(r => fabricSelectedRoomIds.has(r.id)).forEach(r => r.windowGroups.forEach(g => {
+          newGroupEdits[g._key] = { ...(newGroupEdits[g._key] || {}), honeycombStyle: bulkHoneycombStyle };
+        }));
+      }
+      const notMade = honeycombRoomProblems(buildEffectiveRooms(rooms, { ...tableEditValues, fabricEdits: newFabricEdits, groupEdits: newGroupEdits })
+        .filter(r => fabricSelectedRoomIds.has(r.id)));
+      if (notMade.length > 0) {
+        alert(`The supplier doesn't make this:\n\n${notMade.map(p => `• ${p}`).join('\n')}\n\nChoose another fabric or honeycomb type.`);
+        return;
+      }
+
       const count = fabricSelectedRoomIds.size;
-      setTableEditValues({ ...tableEditValues, fabricEdits: newFabricEdits, clearedPriceKeys: newClearedPriceKeys });
+      setTableEditValues({ ...tableEditValues, fabricEdits: newFabricEdits, groupEdits: newGroupEdits, clearedPriceKeys: newClearedPriceKeys });
       setBulkFabricInput('');
       setBulkFabricBlindTypes([]);
+      setBulkHoneycombStyle(KEEP_STYLE);
       setFabricSelectedRoomIds(new Set());
       alert(`Applied ${appliedLabel} to ${count} room${count > 1 ? 's' : ''}. Click "Save All Changes" below to create a new version with this fabric.`);
     };
@@ -655,8 +675,9 @@ export default function QuoteDetailScreen({
           const size = `${sizeForDisplay(group.width)}x${sizeForDisplay(group.height)}`;
           // Cassette when one was chosen, or when the standard one costs extra
           // (S3 PLUS on a tall window) - a plain S1 isn't worth a line.
-          const cassetteNote = (hasChosenCassette(group) || cassetteUpgradePerSqm(group, storedPricing) > 0) ? `, Cassette: ${quoteCassetteLabel(group)}` : '';
-          text += `${room.name} (${qty} window${qty === 1 ? '' : 's'}, ${size}) - ${controlLabel}${cassetteNote}\n`;
+          const honeycombNote = isHoneycombRoom(room) ? `, Honeycomb: ${honeycombStyleLabel(group)}` : '';
+          const cassetteNote = !isOnlyHoneycombRoom(room) && (hasChosenCassette(group) || cassetteUpgradePerSqm(group, storedPricing) > 0) ? `, Cassette: ${quoteCassetteLabel(group)}` : '';
+          text += `${room.name} (${qty} window${qty === 1 ? '' : 's'}, ${size}) - ${controlLabel}${honeycombNote}${cassetteNote}\n`;
         });
       });
 
@@ -950,6 +971,10 @@ export default function QuoteDetailScreen({
                   </div>
                 )}
 
+                {bulkIsHoneycomb && (
+                  <HoneycombTypeSelect allowKeep value={bulkHoneycombStyle} onChange={setBulkHoneycombStyle} fabricText={bulkFabricMode === 'fabric' ? bulkFabricInput : ''} />
+                )}
+
                 <FabricRoomChecklist
                   items={fabricRoomItems}
                   selectedIds={fabricSelectedRoomIds}
@@ -1063,6 +1088,12 @@ export default function QuoteDetailScreen({
                 const motorOnlyToSave = sanitizeMotorOnlyItems(Array.isArray(effectiveTableEditValues.motorOnlyEdits) ? effectiveTableEditValues.motorOnlyEdits : selectedQuote.motorOnlyItems);
                 if (roomsToSave.length === 0 && motorOnlyToSave.length === 0) {
                   alert('A quote needs at least one window or one motor-only item. Undo a delete (reload this quote) or keep at least one.');
+                  return;
+                }
+
+                const notMade = honeycombRoomProblems(roomsToSave);
+                if (notMade.length > 0) {
+                  alert(`Nothing saved yet. The supplier doesn't make this:\n\n${notMade.map(p => `• ${p}`).join('\n')}\n\nChange the fabric or the honeycomb type, then save again.`);
                   return;
                 }
 

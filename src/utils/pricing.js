@@ -1,6 +1,7 @@
 import { PRICING_DATA } from '../data/pricingData';
 import { cassetteUpgradePerSqm } from './cassette';
 import { parseUnits } from './formatters';
+import { HONEYCOMB, findHoneycombFabric, looksLikeHoneycombFabric, honeycombPrice, honeycombPrices, honeycombBlindCost } from './honeycomb';
 import { isSmallMotor, smallMotorClientCost, smallMotorSupplierCost } from './smallMotor';
 import { quoteMotorOnlyTotal, motorOnlySupplierTotal } from './motorOnly';
 
@@ -48,7 +49,8 @@ export const isFabricValid = (fabricNum, fabricData = null) => {
     const fabric = data[type].find(f => (f.number || '').toUpperCase() === searchNum);
     if (fabric) return true;
   }
-  return false;
+  // A price list saved on a quote before honeycomb existed doesn't have it.
+  return !!findHoneycombFabric(searchNum);
 };
 
 // Plain edit-distance between two strings - used only by
@@ -105,6 +107,7 @@ export const getFabricPrice = (fabricNum, blindType, cordless, fabricData = null
   const searchNum = (fabricNum || '').toUpperCase();
   
   for (const type of Object.keys(data)) {
+    if (type === HONEYCOMB) continue; // priced by honeycombPrice (needs the window's type)
     const fabric = data[type].find(f => (f.number || '').toUpperCase() === searchNum);
     if (fabric) {
       if (type === 'Bamboo') {
@@ -127,7 +130,8 @@ export const getMaxPriceForBlindType = (blindType, cordless, fabricData = null) 
   let maxPrice = 0;
   
   Object.keys(data).forEach(type => {
-    if (Array.isArray(data[type])) {
+    // Honeycomb never sets the fallback price of a roller, zebra... blind.
+    if (type !== HONEYCOMB && Array.isArray(data[type])) {
       data[type].forEach(fabric => {
         if (type === 'Bamboo') {
           if (blindType === 'Bamboo (Roller)' && fabric.roller_manual) {
@@ -152,11 +156,17 @@ export const getMaxPriceForBlindType = (blindType, cordless, fabricData = null) 
 // which only quotes saved with ESTIMATE_BY_BLIND_TYPE use (see
 // calculateGroupCost). Once a fabric is set, the single detected type is passed
 // as before.
-export const estimateBlindTypes = (room, fabricNumbers, actualBlindType) => (
-  fabricNumbers.length === 0 && Array.isArray(room?.blindTypes) && room.blindTypes.length > 0
-    ? room.blindTypes
-    : actualBlindType
-);
+//
+// Honeycomb (2026-12-24) is only priced as a honeycomb when the ROOM is one
+// (its blindTypes, set whenever a fabric or type is applied). A quote saved
+// before honeycomb was in the app that has a 93xxx number typed in it is still a
+// "Roller" room, so it keeps the price it was saved with.
+export const estimateBlindTypes = (room, fabricNumbers, actualBlindType) => {
+  const roomTypes = Array.isArray(room?.blindTypes) ? room.blindTypes : [];
+  if (fabricNumbers.length === 0) return roomTypes.length > 0 ? roomTypes : actualBlindType;
+  if (roomTypes.includes(HONEYCOMB)) return [...new Set([actualBlindType, ...roomTypes])];
+  return actualBlindType === HONEYCOMB ? (roomTypes[0] || 'Roller') : actualBlindType;
+};
 
 // Every fabric price for one selected blind type (manual or cordless; Bamboo
 // has separate roller/roman columns). Unknown type -> [].
@@ -172,6 +182,29 @@ const pricesForBlindType = (fabricData, blindType, cordless) => {
     });
   }
   return out;
+};
+
+// Cost of a window that is a honeycomb, or is choosing between honeycomb and
+// another type. A honeycomb has its own price list, minimum area and wide-blind
+// rule (utils/honeycomb.js) and no cassette or fabric wrap; freight and misc
+// are the same as every other blind.
+const honeycombGroupCost = (group, fabricNumbers, blindTypes, { fabricData, cordless, width, height, quantity, perWindow, otherCost }) => {
+  const honeyCost = price => (honeycombBlindCost(width, height, price) + perWindow) * quantity;
+  const costs = [];
+  if (fabricNumbers.length === 0) {
+    blindTypes.forEach(bt => {
+      if (bt === HONEYCOMB) honeycombPrices(group).forEach(p => costs.push(honeyCost(p)));
+      else pricesForBlindType(fabricData, bt, cordless).forEach(p => costs.push(otherCost(p)));
+    });
+    return { minCost: Math.min(...costs), maxCost: Math.max(...costs), isRange: true };
+  }
+  const otherType = blindTypes.find(bt => bt !== HONEYCOMB);
+  fabricNumbers.forEach(num => {
+    // An unknown number is a honeycomb unless the room also has another type.
+    if (looksLikeHoneycombFabric(num) || !otherType) costs.push(honeyCost(honeycombPrice(num, group)));
+    else costs.push(otherCost(getFabricPrice(num, otherType, cordless, fabricData) || getMaxPriceForBlindType(otherType, cordless, fabricData)));
+  });
+  return { minCost: Math.min(...costs), maxCost: Math.max(...costs), isRange: costs.length > 1 };
 };
 
 export const calculateGroupCost = (group, fabricNumbers, blindTypeArg, pricing = null) => {
@@ -195,6 +228,14 @@ export const calculateGroupCost = (group, fabricNumbers, blindTypeArg, pricing =
   // calculateGroupCost (totals, supplier cost, options, statistics) - gets it.
   const fabricWrapTotal = area * fabricWrapCost + area * cassetteUpgradePerSqm(group, p);
   
+  if (selectedBlindTypes.includes(HONEYCOMB)) {
+    return honeycombGroupCost(group, fabricNumbers, selectedBlindTypes, {
+      fabricData, cordless, width, height, quantity,
+      perWindow: miscExpense + shippingCost,
+      otherCost: price => (area * price + miscExpense + shippingCost + fabricWrapTotal) * quantity
+    });
+  }
+
   if (fabricNumbers.length === 0) {
     // ✅ FIX: with no exact fabric the estimate used to span EVERY fabric
     // category (Roller + Zebra + Roman + Bamboo), so ticking "Roller" or "Zebra"
@@ -207,7 +248,7 @@ export const calculateGroupCost = (group, fabricNumbers, blindTypeArg, pricing =
       selectedBlindTypes.forEach(bt => { allPrices = allPrices.concat(pricesForBlindType(fabricData, bt, cordless)); });
     }
     if (allPrices.length === 0) Object.keys(fabricData).forEach(type => {
-      if (Array.isArray(fabricData[type])) {
+      if (type !== HONEYCOMB && Array.isArray(fabricData[type])) {
         fabricData[type].forEach(fabric => {
           if (type === 'Bamboo') {
             if (blindType === 'Bamboo (Roller)' && fabric.roller_manual) {
@@ -366,7 +407,7 @@ export const getBlindTypeFromFabric = (fabricNum, fabricData = null) => {
     const fabric = data[type].find(f => (f.number || '').toUpperCase() === searchNum);
     if (fabric) return type;
   }
-  return null;
+  return findHoneycombFabric(searchNum) ? HONEYCOMB : null;
 };
 
 // Get blind types from fabrics
@@ -415,6 +456,8 @@ export const autoDetectBlindTypes = (fabricInput, fabricData = null) => {
     const blindType = getBlindTypeFromFabric(fabricNum, data);
     if (blindType) {
       detectedTypes.add(blindType);
+    } else if (looksLikeHoneycombFabric(fabricNum)) {
+      detectedTypes.add(HONEYCOMB); // a 93xxx number not on the list yet
     }
   });
   

@@ -14,6 +14,7 @@ import { getQuoteNamePrefix } from './pricing';
 import { getNextVersionNumber } from './quoteLineage';
 import { isRangeOverride, normalizeSizeText, sizeTextProblem } from './formatters';
 import { pruneRooms, remapPriceKeysMulti, isBlankGroup, quoteRoomProblems, normalizeQuoteRooms } from './quoteGroups';
+import { honeycombRoomProblems } from './honeycomb';
 import { sanitizeMotorOnlyItems } from './motorOnly';
 import { PRICING_DATA } from '../data/pricingData';
 
@@ -65,6 +66,8 @@ export function prepareQuoteSave(formData, editingQuote) {
       });
     });
   });
+  // e.g. a sheer honeycomb in Day & Night, which the supplier doesn't make.
+  problems.push(...honeycombRoomProblems(roomsToCheck));
   if (problems.length > 0) return { problems };
 
   const pruned = pruneRooms(normalizeQuoteRooms(formRooms, normalizeSizeText, keepSavedText), (room, group) => isBlankGroup(group));

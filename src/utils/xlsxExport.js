@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import { computeRemoteLabels, buildRowExportFields, mergeSheetsForExport } from './measurementUtils';
+import { isHoneycombRow } from './honeycomb';
 
 const YELLOW = 'FFFFFF00';
 
@@ -48,7 +49,9 @@ async function buildWorkbookBuffer(sheetName, rows, hubCount) {
 
   const workbook = new ExcelJS.Workbook();
   const ws = workbook.addWorksheet(sheetName);
-  ws.columns = HEADERS;
+  // "Honeycomb - Top Down Bottom Up" needs more room than "Roller".
+  const hasHoneycomb = rows.some(isHoneycombRow);
+  ws.columns = HEADERS.map(h => (h.key === 'blindType' && hasHoneycomb ? { ...h, width: 32 } : h));
   ws.getRow(1).font = { bold: true };
 
   rows.forEach((row, idx) => {
@@ -77,6 +80,8 @@ async function buildWorkbookBuffer(sheetName, rows, hubCount) {
     if (f.hasNonDefaultMount) highlight('mount');
     // A motor with no blind - make it stand out for the supplier.
     if (f.isMotorOnly) highlight('blindType');
+    // Top to Bottom / Day & Night: not the standard honeycomb.
+    if (f.hasHoneycombVariant) highlight('blindType');
   });
 
   // ✅ NEW: Hub is one count for the whole order (a smart-home hub covers

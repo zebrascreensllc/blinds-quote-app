@@ -39,6 +39,8 @@ import { sheetToExcelBuffer, combinedSheetsToExcelBuffer } from '../utils/xlsxEx
 // (the original Supplier Measurements feature is intentionally untouched).
 import { isFabricValid, findDiscontinuedFabrics, findClosestFabricMatch, getBlindTypeFromFabric } from '../utils/pricing';
 import { PRICING_DATA } from '../data/pricingData';
+import { HONEYCOMB, hasHoneycombFabric, looksLikeHoneycombFabric, isHoneycombRow, isStyleUnavailable, honeycombStyleLabel } from '../utils/honeycomb';
+import { KEEP_STYLE } from './HoneycombTypeSelect';
 
 // Same identity/export-naming convention as SupplierMeasurements.js.
 const exportFileLabel = (sheet) => (sheet.clientNames?.length ? sheet.clientNames.join('_') : (sheet.address || 'measurements'));
@@ -84,6 +86,7 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
   const [mountSelectedRowIds, setMountSelectedRowIds] = useState(new Set());
 
   const [bulkFabricInput, setBulkFabricInput] = useState('');
+  const [bulkHoneycombStyle, setBulkHoneycombStyle] = useState(KEEP_STYLE);
   const [bulkMotorValue, setBulkMotorValue] = useState(DEFAULT_MOTOR_TYPE);
   const [bulkMotorCustomText, setBulkMotorCustomText] = useState('');
   const [bulkSolarValue, setBulkSolarValue] = useState('');
@@ -502,8 +505,15 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
     // actually found in the catalog - an unrecognized/typo'd fabric (the
     // confirm-anyway path above) leaves the row's existing Blind Type alone
     // rather than guessing.
-    const detectedType = getBlindTypeFromFabric(value, PRICING_DATA);
-    const newRows = activeSheet.rows.map(r => (fabricSelectedRowIds.has(r.id) && !isMotorOnlyRow(r) ? { ...r, fabricNumber: value, blindType: detectedType || r.blindType } : r));
+    const detectedType = getBlindTypeFromFabric(value, PRICING_DATA) || (looksLikeHoneycombFabric(value) ? HONEYCOMB : null);
+    // A honeycomb fabric can set the honeycomb type at the same time.
+    const stylePatch = hasHoneycombFabric(value) && bulkHoneycombStyle !== KEEP_STYLE ? { honeycombStyle: bulkHoneycombStyle } : {};
+    const newRows = activeSheet.rows.map(r => (fabricSelectedRowIds.has(r.id) && !isMotorOnlyRow(r) ? { ...r, fabricNumber: value, blindType: detectedType || r.blindType, ...stylePatch } : r));
+    const notMade = newRows.find(r => fabricSelectedRowIds.has(r.id) && isHoneycombRow(r) && isStyleUnavailable(value, r));
+    if (notMade) {
+      alert(`The supplier doesn't make ${value} in ${honeycombStyleLabel(notMade)} (${getLocationLabel(notMade)}).\n\nChoose another fabric or honeycomb type.`);
+      return;
+    }
     updateActiveSheet(sheet => ({ ...sheet, rows: newRows, updatedDate: new Date().toISOString() }));
     const count = fabricSelectedRowIds.size;
     setFabricSelectedRowIds(new Set());
@@ -519,6 +529,7 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
     // fabric you actually meant, and easy to mistake for "the change didn't
     // take" when you look at the row afterward.
     setBulkFabricInput('');
+    setBulkHoneycombStyle(KEEP_STYLE);
     alert(`Applied "${value}" to ${count} window${count > 1 ? 's' : ''}. Any room with more than one fabric number will show a warning below.`);
   };
 
@@ -679,7 +690,7 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
     if (bulkCassetteValue === 'Custom' && !bulkCassetteCustomText.trim()) { alert('Describe the custom cassette first.'); return; }
 
     const newRows = activeSheet.rows.map(r => {
-      if (!cassetteSelectedRowIds.has(r.id) || isMotorOnlyRow(r)) return r;
+      if (!cassetteSelectedRowIds.has(r.id) || isMotorOnlyRow(r) || isHoneycombRow(r)) return r;
       return {
         ...r,
         cassette: bulkCassetteValue,
@@ -919,6 +930,8 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
       showFabricTool={showFabricTool}
       setShowFabricTool={setShowFabricTool}
       bulkFabricInput={bulkFabricInput}
+      bulkHoneycombStyle={bulkHoneycombStyle}
+      setBulkHoneycombStyle={setBulkHoneycombStyle}
       setBulkFabricInput={setBulkFabricInput}
       fabricSelectedRowIds={fabricSelectedRowIds}
       setFabricSelectedRowIds={setFabricSelectedRowIds}

@@ -31,6 +31,8 @@ import {
 } from '../../utils/measurementUtils';
 import { MOTOR_ONLY_KINDS, motorOnlySheetType, motorOnlyLabel } from '../../utils/motorOnly';
 import { sizeForDisplay } from '../../utils/formatters';
+import { hasHoneycombFabric, isHoneycombRow, honeycombStyleOf, honeycombStyleLabel } from '../../utils/honeycomb';
+import HoneycombTypeSelect from '../HoneycombTypeSelect';
 
 const inputStyle = { width: '100%', padding: '8px', borderRadius: '6px', fontSize: '13px', background: '#1a1a1a', border: '1px solid #444', color: 'white', boxSizing: 'border-box' };
 const selectStyle = { ...inputStyle, cursor: 'pointer' };
@@ -184,6 +186,8 @@ export default function BulkEditorScreen({
   showFabricTool,
   setShowFabricTool,
   bulkFabricInput,
+  bulkHoneycombStyle,
+  setBulkHoneycombStyle,
   setBulkFabricInput,
   fabricSelectedRowIds,
   setFabricSelectedRowIds,
@@ -277,6 +281,8 @@ export default function BulkEditorScreen({
   // Motor-only rows (a motor sold with no blind) have no fabric, cassette,
   // mount, solar or Manual/Motor choice - those tools list blinds only.
   const blindRows = rows.filter(r => !isMotorOnlyRow(r));
+  // Honeycomb blinds have no S1 / V3 / S3 cassette.
+  const cassetteRows = blindRows.filter(r => !isHoneycombRow(r));
   const motorizedBlindRows = motorizedRows.filter(r => !isMotorOnlyRow(r));
   const roomsWithMixedFabric = new Set(findRoomsWithMixedFabric(rows));
 
@@ -375,7 +381,7 @@ export default function BulkEditorScreen({
               : missing.length > 0
               ? `Missing: ${missing.join(', ')}`
               : `${hasFormatError ? '⚠️ Check: ' : ''}${row.width} x ${row.height}`;
-            const mountSideNote = motorOnly ? '' : windowMountSideNote(row);
+            const mountSideNote = motorOnly ? '' : [isHoneycombRow(row) ? `Honeycomb - ${honeycombStyleLabel(row)}` : '', windowMountSideNote(row)].filter(Boolean).join(' · ');
             const summaryColor = motorOnly ? '#93c5fd' : (missing.length > 0 || hasFormatError ? '#ef4444' : '#4ade80');
 
             return (
@@ -502,6 +508,9 @@ export default function BulkEditorScreen({
                       </div>
                     </div>
                     )}
+                    {!motorOnly && isHoneycombRow(row) && (
+                      <HoneycombTypeSelect value={honeycombStyleOf(row)} onChange={(v) => updateRow(row.id, { honeycombStyle: v })} fabricText={row.fabricNumber} />
+                    )}
                     {!motorOnly && <WindowMountSide row={row} updateRow={updateRow} />}
                     <div style={{ marginBottom: '12px' }}>
                       <label style={labelStyle}>Comment</label>
@@ -560,6 +569,9 @@ export default function BulkEditorScreen({
             onChange={(e) => setBulkFabricInput(e.target.value)}
             style={{ ...inputStyle, marginBottom: '10px' }}
           />
+          {hasHoneycombFabric(bulkFabricInput) && (
+            <HoneycombTypeSelect allowKeep value={bulkHoneycombStyle} onChange={setBulkHoneycombStyle} fabricText={bulkFabricInput} />
+          )}
           <RowChecklist
             rows={blindRows}
             selectedIds={fabricSelectedRowIds}
@@ -567,7 +579,7 @@ export default function BulkEditorScreen({
             setSelectedIds={setFabricSelectedRowIds}
             accentColor="#7dd3fc"
             renderLabel={(row) => (
-              <>{getLocationLabel(row)}<span style={{ color: '#666' }}>{row.fabricNumber.trim() ? ` — ${row.fabricNumber.trim()}` : ' — no fabric yet'}</span></>
+              <>{getLocationLabel(row)}<span style={{ color: '#666' }}>{row.fabricNumber.trim() ? ` — ${row.fabricNumber.trim()}` : ' — no fabric yet'}{isHoneycombRow(row) ? ` (Honeycomb - ${honeycombStyleLabel(row)})` : ''}</span></>
             )}
           />
           <button onClick={applyBulkFabric} style={{ width: '100%', padding: '10px', borderRadius: '6px', background: '#0e7490', color: '#fff', border: 'none', fontWeight: 'bold', fontSize: '13px', cursor: 'pointer' }}>
@@ -772,7 +784,7 @@ export default function BulkEditorScreen({
             />
           )}
           <RowChecklist
-            rows={blindRows}
+            rows={cassetteRows}
             selectedIds={cassetteSelectedRowIds}
             toggleInSet={toggleInSet}
             setSelectedIds={setCassetteSelectedRowIds}
@@ -901,10 +913,11 @@ export default function BulkEditorScreen({
                     <td style={{ ...cellStyle, background: f.hasMotorVariant ? 'rgba(250,204,21,0.15)' : 'transparent' }}>{f.manualSmart}</td>
                     <td style={cellStyle}>{f.motorType || '—'}</td>
                     <td style={cellStyle}>{f.remote || '—'}</td>
-                    <td style={cellStyle}>{f.cassette}</td>
+                    <td style={cellStyle}>{f.cassette || '—'}</td>
                     <td style={{ ...cellStyle, background: f.hasNonDefaultMount ? 'rgba(250,204,21,0.15)' : 'transparent' }}>{f.mount}</td>
                     <td style={cellStyle}>
                       {f.fabricNumber || (f.isMotorOnly ? 'Motor only' : '—')}
+                      {isHoneycombRow(row) && <div style={{ color: '#f0abfc', fontSize: '10px' }}>Honeycomb - {honeycombStyleLabel(row)}</div>}
                       {mixedFabricWarning && <div style={{ color: '#f59e0b', fontSize: '10px' }}>⚠️ room has mixed fabric</div>}
                     </td>
                     <td style={{ ...cellStyle, color: widthIsOutlier ? '#f87171' : 'inherit', fontWeight: widthIsOutlier ? 'bold' : 'normal', background: widthIsOutlier ? 'rgba(239,68,68,0.15)' : 'transparent' }}>{f.width || '—'}</td>

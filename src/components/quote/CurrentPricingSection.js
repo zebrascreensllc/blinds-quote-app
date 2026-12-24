@@ -5,6 +5,8 @@ import { SALES_TAX_RATE } from '../../utils/constants';
 import { formatPrice, formatMoney, isRangeOverride, formatPriceOverride, filterNumericText, normalizeSizeText, sizeTextProblem, taxPercentProblem } from '../../utils/formatters';
 import { motorStepperInfo, savedGroupQty, hasBadQty } from '../../utils/quoteGroups';
 import { CASSETTE_OPTIONS, quoteCassetteLabel, hasChosenCassette, CASSETTE_UPGRADE_PER_SQM } from '../../utils/cassette';
+import { isHoneycombRoom, isOnlyHoneycombRoom, honeycombStyleOf, honeycombStyleLabel, isStyleUnavailable } from '../../utils/honeycomb';
+import HoneycombTypeSelect from '../HoneycombTypeSelect';
 import { calculateGroupQuote, getBlindTypeFromFabric, estimateBlindTypes } from '../../utils/pricing';
 import MotorOnlyItemsEditor from './MotorOnlyItemsEditor';
 
@@ -329,9 +331,30 @@ export default function CurrentPricingSection({
                           )}
                           </div>
                         </div>
+                        {/* Honeycomb type: pending like every other edit on this card. */}
+                        {isHoneycombRoom(room) && (
+                          <HoneycombTypeSelect
+                            value={honeycombStyleOf(group)}
+                            onChange={(value) => setTableEditValues({ ...tableEditValues, groupEdits: { ...(tableEditValues.groupEdits || {}), [priceKey]: { ...groupEditForRow, honeycombStyle: value } } })}
+                            fabricText={room.fabricInput}
+                            style={{ flexBasis: '100%', marginBottom: 0 }}
+                          />
+                        )}
+                        {isHoneycombRoom(room) && fabricNumbers.some(f => isStyleUnavailable(f, group)) && (
+                          <span style={{ flexBasis: '100%', fontSize: '11px', color: '#f87171' }}>
+                            ⚠️ This fabric is not made in {honeycombStyleLabel(group)}. Change the type or the fabric.
+                          </span>
+                        )}
+                        {groupEditForRow.honeycombStyle !== undefined && (hasSavedPrice || hasPendingPrice) && (
+                          <span style={{ flexBasis: '100%', fontSize: '10px', color: '#fbbf24' }}>
+                            This window's price was set by hand, so it stays as it is. Change the price if this type should cost more or less.
+                          </span>
+                        )}
                         {/* Cassette - same choices as Supplier Measurements; carried
                             onto the supplier sheet. Every change writes straight to the
-                            pending edits (no separate confirm), so Save never drops it. */}
+                            pending edits (no separate confirm), so Save never drops it.
+                            A honeycomb has no cassette. */}
+                        {!isOnlyHoneycombRoom(room) && (
                         <div style={{ flexBasis: '100%' }}>
                           <div style={{ fontSize: '10px', color: '#888', marginBottom: '3px', fontWeight: 'bold' }}>CASSETTE</div>
                           <div style={{ color: isCassetteEdited ? '#ffcc00' : (hasChosenCassette(group) ? '#5eead4' : '#ccc') }}>
@@ -387,6 +410,7 @@ export default function CurrentPricingSection({
                           )}
                           </div>
                         </div>
+                        )}
                       </div>
                       {onStepMotor && (() => {
                         const info = motorStepperInfo(room, group);

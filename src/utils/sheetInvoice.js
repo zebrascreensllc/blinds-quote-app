@@ -15,6 +15,7 @@
 
 import { buildRoomsFromSheet, resolveSheetQuote } from './sheetToQuote';
 import { prepareQuoteSave, buildQuoteData, sanitizeHub } from './quoteSave';
+import { isHoneycombRoom, honeycombStyleOf } from './honeycomb';
 import { buildInvoiceLineItems, computeInvoiceTotals } from './invoiceExport';
 
 const BLANK_ROOM = () => ({
@@ -56,6 +57,9 @@ export function sameProduct(newRoom, newGroup, oldRoom, oldGroup) {
   if (fabric !== norm(oldRoom.fabricInput)) return false;
   // No exact fabric: the estimate depends on the blind types offered.
   if (!fabric && norm((newRoom.blindTypes || []).join(',')) !== norm((oldRoom.blindTypes || []).join(','))) return false;
+  // A honeycomb in another type (Standard / Top to Bottom / Day & Night) is
+  // another product with its own price.
+  if ((isHoneycombRoom(newRoom) || isHoneycombRoom(oldRoom)) && honeycombStyleOf(newGroup) !== honeycombStyleOf(oldGroup)) return false;
   return (newGroup.controlType || 'Manual') === (oldGroup.controlType || 'Manual')
     && (newGroup.motorSize || '') === (oldGroup.motorSize || '')
     && solarKey(newGroup.solar) === solarKey(oldGroup.solar)

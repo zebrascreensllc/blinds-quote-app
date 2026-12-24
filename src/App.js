@@ -1048,7 +1048,7 @@ export default function BlindsQuoteApp({ uid, onLogout }) {
       const lines = [];
       if (plan.kept > 0) lines.push(`• ${plan.kept} window${plan.kept === 1 ? ' keeps its' : 's keep their'} quoted price`);
       if (plan.keptManual > 0) lines.push(`• ${plan.keptManual} window${plan.keptManual === 1 ? ' keeps the price' : 's keep the prices'} you set by hand`);
-      if (plan.repriced.length > 0) lines.push(`• ${count(plan.repriced)} window${count(plan.repriced) === 1 ? '' : 's'} priced again because fabric, motor, solar or cassette changed: ${names(plan.repriced)}`);
+      if (plan.repriced.length > 0) lines.push(`• ${count(plan.repriced)} window${count(plan.repriced) === 1 ? '' : 's'} priced again because fabric, honeycomb type, motor, solar or cassette changed: ${names(plan.repriced)}`);
       if (plan.added.length > 0) lines.push(`• ${count(plan.added)} new window${count(plan.added) === 1 ? '' : 's'} not on the quote, priced fresh: ${names(plan.added)}`);
       if (plan.unmeasured > 0) lines.push(`• ${plan.unmeasured} window${plan.unmeasured === 1 ? ' has' : 's have'} no measurement yet and keep${plan.unmeasured === 1 ? 's' : ''} the quote's size`);
       if (plan.resolved.how === 'client') lines.push('• This sheet was matched to the quote by client name');

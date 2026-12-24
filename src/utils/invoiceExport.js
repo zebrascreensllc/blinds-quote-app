@@ -7,6 +7,7 @@ import { SALES_TAX_RATE } from './constants';
 import { calculateGroupQuote, getBlindTypeFromFabric, getHubTotal, estimateBlindTypes, motorizedWindowsInRoom, estimateOptionTotals, optionGrandTotals } from './pricing';
 import { formatMoney, formatPrice, sizeForDisplay } from './formatters';
 import { quoteCassetteLabel } from './cassette';
+import { blindTypeWithStyle, isOnlyHoneycombRoom } from './honeycomb';
 import { INVOICE_BUSINESS, TERMS_AND_CONDITIONS, WARRANTY_SUMMARY, WARRANTY_SECTIONS } from './invoiceContent';
 import zebraLogoUrl from '../assets/zebra-logo.png';
 import { isSmallMotor, SMALL_MOTOR_INVOICE_LABEL, smallMotorClientCost } from './smallMotor';
@@ -104,7 +105,8 @@ export function buildInvoiceLineItems(quote, { motorLabels = null } = {}) {
           motorLabel: typeof groupLabels[i] === 'string' && groupLabels[i].trim() ? groupLabels[i].trim() : (isSmallMotor(group) ? SMALL_MOTOR_INVOICE_LABEL : (group.controlType === 'Motor' ? 'Smart motor' : (group.controlType === 'Cordless' ? 'Cordless' : null))),
           // The exact type when a fabric is picked; otherwise every type
           // the room is still choosing between ("Roller / Zebra").
-          blindType: fabricNumbers.length > 0 ? actualBlindType : (room.blindTypes || [actualBlindType]).join(' / '),
+          // A honeycomb also says its type ("Honeycomb - Day & Night").
+          blindType: blindTypeWithStyle(fabricNumbers.length > 0 ? actualBlindType : (room.blindTypes || [actualBlindType]).join(' / '), group),
           // The room's fabric number(s) as typed, upper-cased ("82086K");
           // '' while no exact fabric is picked yet (an estimate).
           fabric: fabricNumbers.map(f => f.toUpperCase()).join(', '),
@@ -115,7 +117,8 @@ export function buildInvoiceLineItems(quote, { motorLabels = null } = {}) {
           // legacy `true`, or `false`) so callers can still tell which.
           solar: group.solar || false,
           // "Standard (S1)" unless a cassette was chosen on the quote.
-          cassette: quoteCassetteLabel(group),
+          // A honeycomb has none.
+          cassette: isOnlyHoneycombRoom(room) ? '' : quoteCassetteLabel(group),
           unitPrice: perWindowPrice,
           unitPriceMax: perWindowPriceMax
         });
