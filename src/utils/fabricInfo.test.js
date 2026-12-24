@@ -1,7 +1,7 @@
 // "What is this fabric?" (2026-12-24, owner's request): shown while typing and
 // asked before a honeycomb fabric is applied.
 import { HONEYCOMB_FABRICS } from '../data/honeycombData';
-import { describeFabrics, fabricLines, otherCellSizes, mixesCellSizes, honeycombConfirmMessage, CELL_TYPE_NOTE } from './fabricInfo';
+import { describeFabrics, fabricLines, otherCellSizes, mixesCellSizes, honeycombConfirmMessage } from './fabricInfo';
 import { honeycombCellSizes } from './honeycomb';
 
 test('every honeycomb number has a size of 26, 38 or 45 mm, counted as in the supplier file', () => {
@@ -39,7 +39,7 @@ test('the question before applying: honeycomb only', () => {
   expect(honeycombConfirmMessage('82086K, 83003L', [], '1 room')).toBeNull();
   const plain = honeycombConfirmMessage('93020a', [{ name: 'Den', fabricText: '93021A' }], '2 rooms');
   expect(plain).toContain('93020A: Honeycomb, 26 mm Plain Semi-blackout');
-  expect(plain).toContain(CELL_TYPE_NOTE);
+  expect(plain).not.toMatch(/single|dual/i);
   expect(plain).toContain('Apply to 2 rooms?');
   expect(plain).not.toContain('⚠️');
   expect(honeycombConfirmMessage('93020A', [{ name: 'Living', fabricText: '93042A' }], '1 room')).toContain('93042A (38 mm) in Living');

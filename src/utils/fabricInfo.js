@@ -7,9 +7,6 @@ import { HONEYCOMB, findHoneycombFabric, looksLikeHoneycombFabric, honeycombCell
 
 const splitFabrics = (text) => [...new Set(String(text || '').split(',').map(f => f.trim().toUpperCase()).filter(Boolean))];
 
-// The supplier's 2027 list has no single / dual cell column.
-export const CELL_TYPE_NOTE = "Single or dual cell: not in the supplier's list, please ask them.";
-
 /** One entry per typed number: { number, honeycomb, text: "Honeycomb, 26 mm Blackout" | "Zebra" | "not in the fabric list" }. */
 export function describeFabrics(fabricText) {
   return splitFabrics(fabricText).map(number => {
@@ -53,7 +50,7 @@ export const mixesCellSizes = (fabricText) => {
  */
 export function honeycombConfirmMessage(fabricText, others, targetText) {
   if (!describeFabrics(fabricText).some(f => f.honeycomb)) return null;
-  const parts = ['Please check the fabric:', fabricLines(fabricText).join('\n'), CELL_TYPE_NOTE];
+  const parts = ['Please check the fabric:', fabricLines(fabricText).join('\n')];
   if (mixesCellSizes(fabricText)) parts.push('⚠️ These fabrics have different cell sizes.');
   const different = otherCellSizes(fabricText, others);
   if (different.length > 0) parts.push(`⚠️ Different cell size from other windows in this job:\n${different.join('\n')}`);
