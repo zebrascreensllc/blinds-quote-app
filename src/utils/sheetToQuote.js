@@ -26,6 +26,7 @@ import { getLocationLabel, isManualMotor, CORDLESS_MOTOR } from './measurementUt
 import { quoteCassetteFromRow } from './cassette';
 import { SMALL_MOTOR, SMALL_MOTOR_SHEET_TYPE } from './smallMotor';
 import { honeycombStyleOf } from './honeycomb';
+import { ROMAN, canBeRoman, isRomanRow, isRomanFabricRoom, fabricRoomPatch } from './roman';
 import { motorOnlyItemsFromRows } from './motorOnly';
 
 const BLANK_GROUP = { id: 1, quantity: '', width: '', height: '', controlType: 'Manual', solar: false, mount: 'Inside', surchargeOverride: null, cassette: '', cassetteCustomText: '' };
@@ -103,15 +104,20 @@ function mergeGroups(groups) {
   return out.map((g, i) => ({ ...g, id: i + 1 }));
 }
 
-function fabricFor(rows, fallbackFabric, fallbackTypes, detectBlindTypes) {
+// srcRoom: the quote room these rows came from, or null.
+function fabricFor(rows, srcRoom, fallbackTypes, detectBlindTypes) {
+  const fallbackFabric = srcRoom ? srcRoom.fabricInput : '';
   const fabrics = [...new Set(rows.map(r => str(r.fabricNumber).toUpperCase()).filter(Boolean))];
   const norm = s => str(s).split(',').map(f => f.trim()).filter(Boolean).join(', ').toLowerCase();
-  if (fabrics.length === 0 || fabrics.join(', ').toLowerCase() === norm(fallbackFabric)) {
-    return { fabricInput: fallbackFabric || '', blindTypes: fallbackTypes };
-  }
   const fabricInput = fabrics.join(', ');
+  const roman = canBeRoman(fabricInput) && rows.every(isRomanRow);
+  // Roller <-> Roman switched on the sheet, same fabric.
+  const switched = canBeRoman(fabricInput) && !!srcRoom && roman !== (fallbackTypes[0] === ROMAN);
+  if (fabrics.length === 0 || (fabricInput.toLowerCase() === norm(fallbackFabric) && !switched)) {
+    return { fabricInput: fallbackFabric || '', blindTypes: fallbackTypes, romanFabric: !!srcRoom && srcRoom.romanFabric === true };
+  }
   const detected = detectBlindTypes(fabricInput);
-  return { fabricInput, blindTypes: Array.isArray(detected) && detected.length > 0 ? detected : fallbackTypes };
+  return fabricRoomPatch(fabricInput, Array.isArray(detected) && detected.length > 0 ? detected : fallbackTypes, roman ? ROMAN : '');
 }
 
 // Rooms built from rows alone (no source quote to lean on).
@@ -130,7 +136,7 @@ function roomsFromRowsOnly(rows, detectBlindTypes, nextId) {
       rooms.push({
         id: nextId(),
         name: names[i],
-        ...fabricFor([row], '', [fallbackType], detectBlindTypes),
+        ...fabricFor([row], null, [fallbackType], detectBlindTypes),
         windowGroups: [{ ...groupFromRow(row, null, null), id: 1 }]
       });
     });
@@ -186,7 +192,7 @@ export function buildRoomsFromSheet(sheet, sourceQuote, detectBlindTypes) {
     });
 
     if (roomRows.length === 1) {
-      rooms.push({ ...room, ...fabricFor(roomRows, room.fabricInput, srcTypes, detectBlindTypes), windowGroups: [{ ...pieces[0].group, id: 1 }] });
+      rooms.push({ ...room, ...fabricFor(roomRows, room, srcTypes, detectBlindTypes), windowGroups: [{ ...pieces[0].group, id: 1 }] });
       return;
     }
     // One room per window. The first keeps the quote room's id.
@@ -195,7 +201,7 @@ export function buildRoomsFromSheet(sheet, sourceQuote, detectBlindTypes) {
         ...room,
         id: i === 0 ? room.id : newId(),
         name: names[i],
-        ...fabricFor([row], room.fabricInput, srcTypes, detectBlindTypes),
+        ...fabricFor([row], room, srcTypes, detectBlindTypes),
         windowGroups: [{ ...group, id: 1 }]
       });
     });
@@ -207,7 +213,9 @@ export function buildRoomsFromSheet(sheet, sourceQuote, detectBlindTypes) {
   const leftovers = [];
   extra.forEach(row => {
     const name = str(row.locationBase).toLowerCase();
-    const room = name && rooms.find(r => str(r.name).toLowerCase() === name);
+    // (never a Roman window into a Roller room or the other way round)
+    const sameMake = r => !canBeRoman(row.fabricNumber) || isRomanRow(row) === isRomanFabricRoom(r);
+    const room = name && rooms.find(r => str(r.name).toLowerCase() === name && sameMake(r));
     if (room) room.windowGroups = mergeGroups([...room.windowGroups, groupFromRow(row, null, null)]);
     else leftovers.push(row);
   });
@@ -342,6 +350,8 @@ export function linkRowsToQuote(rows, quote, parse) {
           + ((o.g.controlType === 'Motor' && o.g.motorSize === SMALL_MOTOR) === (row.motor === SMALL_MOTOR_SHEET_TYPE) ? 0 : 0.01)
           // ...and the same honeycomb type.
           + (honeycombStyleOf(o.g) === honeycombStyleOf(row) ? 0 : 0.01)
+          // ...and the same Roller / Roman.
+          + (isRomanFabricRoom(o.room) === (isRomanRow(row) && canBeRoman(row.fabricNumber)) ? 0 : 0.01)
           + ((left.get(`${o.room.id}_${o.i}`) || 0) > 0 ? 0 : 1000);
         if (!best || score < best.score) best = { ...o, score };
       });

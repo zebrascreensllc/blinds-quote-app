@@ -15,6 +15,7 @@
 
 import { buildRoomsFromSheet, resolveSheetQuote } from './sheetToQuote';
 import { prepareQuoteSave, buildQuoteData, sanitizeHub } from './quoteSave';
+import { isRomanFabricRoom } from './roman';
 import { isHoneycombRoom, honeycombStyleOf } from './honeycomb';
 import { buildInvoiceLineItems, computeInvoiceTotals } from './invoiceExport';
 
@@ -57,6 +58,8 @@ export function sameProduct(newRoom, newGroup, oldRoom, oldGroup) {
   if (fabric !== norm(oldRoom.fabricInput)) return false;
   // No exact fabric: the estimate depends on the blind types offered.
   if (!fabric && norm((newRoom.blindTypes || []).join(',')) !== norm((oldRoom.blindTypes || []).join(','))) return false;
+  // The same fabric as a Roman instead of a Roller has another price.
+  if (isRomanFabricRoom(newRoom) !== isRomanFabricRoom(oldRoom)) return false;
   // A honeycomb in another type (Standard / Top to Bottom / Day & Night) is
   // another product with its own price.
   if ((isHoneycombRoom(newRoom) || isHoneycombRoom(oldRoom)) && honeycombStyleOf(newGroup) !== honeycombStyleOf(oldGroup)) return false;
@@ -156,6 +159,7 @@ export function planSheetInvoice(sheet, quotes, deps, options = {}) {
           oldWidth: String(old.group.width ?? ''),
           oldHeight: String(old.group.height ?? ''),
           oldFabric: String(old.room.fabricInput || ''),
+          oldRoman: isRomanFabricRoom(old.room),
           oldPrice: oldPrices[oldKey] !== undefined ? oldPrices[oldKey] : null,
           priceKept
         };

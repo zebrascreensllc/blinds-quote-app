@@ -7,6 +7,8 @@ import { hasChosenCassette, quoteCassetteLabel, cassetteUpgradePerSqm } from '..
 import { HONEYCOMB, hasHoneycombFabric, honeycombRoomProblems, isHoneycombRoom, isOnlyHoneycombRoom, honeycombStyleLabel } from '../../utils/honeycomb';
 import HoneycombTypeSelect, { KEEP_STYLE } from '../HoneycombTypeSelect';
 import FabricInfo from '../FabricInfo';
+import RomanSelect from '../RomanSelect';
+import { canBeRoman, fabricRoomPatch, isRomanFabricRoom, isRomanRoom, makeOfRoom, ROMAN_CHOICE_NEEDED } from '../../utils/roman';
 import { fabricLines, honeycombConfirmMessage } from '../../utils/fabricInfo';
 import { isFabricValid, calculateGroupQuote, estimateBlindTypes, estimateOptionTotals, optionGrandTotals, isOptionRoom, computeQuoteFinancials, getBlindTypeFromFabric, autoDetectBlindTypes, getHubTotal, motorizedWindowsInRoom, findDiscontinuedFabrics, findClosestFabricMatch } from '../../utils/pricing';
 import { controlChoice, smallMotorClientCost } from '../../utils/smallMotor';
@@ -57,7 +59,7 @@ function FabricRoomChecklist({ items, selectedIds, toggleInSet, setSelectedIds }
               <input type="checkbox" checked={checked} onChange={() => toggleInSet(item.key, selectedIds, setSelectedIds)} style={{ width: '16px', height: '16px', cursor: 'pointer', flexShrink: 0 }} />
               <span style={{ fontSize: '12px', color: checked ? '#7dd3fc' : '#ccc' }}>
                 {item.room.name || `Room ${item.idx + 1}`}
-                <span style={{ color: '#666' }}>{item.room.fabricInput.trim() ? ` — ${fabricLines(item.room.fabricInput).join('; ')}` : ` — ${(item.room.blindTypes || ['Roller']).join(', ')} (no fabric set)`}</span>
+                <span style={{ color: '#666' }}>{item.room.fabricInput.trim() ? ` — ${canBeRoman(item.room.fabricInput) ? `${item.room.fabricInput}: ${makeOfRoom(item.room)}` : fabricLines(item.room.fabricInput).join('; ')}` : ` — ${(item.room.blindTypes || ['Roller']).join(', ')} (no fabric set)`}</span>
               </span>
             </label>
           );
@@ -112,6 +114,8 @@ export default function QuoteDetailScreen({
   const [bulkFabricInput, setBulkFabricInput] = useState('');
   const [bulkFabricMode, setBulkFabricMode] = useState('fabric');
   const [bulkFabricBlindTypes, setBulkFabricBlindTypes] = useState([]);
+  // Roller or Roman, for the fabrics that can be made as both ('' = not chosen yet).
+  const [bulkMake, setBulkMake] = useState('');
   // Honeycomb type applied together with a honeycomb fabric / blind type.
   const [bulkHoneycombStyle, setBulkHoneycombStyle] = useState(KEEP_STYLE);
   const bulkIsHoneycomb = bulkFabricMode === 'fabric' ? hasHoneycombFabric(bulkFabricInput) : bulkFabricBlindTypes.includes(HONEYCOMB);
@@ -239,8 +243,9 @@ export default function QuoteDetailScreen({
           const lines = typoWarnings.map(w => `"${w.fabric}" - did you mean "${w.suggestion}"?`).join('\n');
           if (!window.confirm(`This doesn't look like a real catalog fabric:\n\n${lines}\n\nApply "${fabricValue}" anyway?`)) return;
         }
-        edit = { fabricInput: fabricValue, blindTypes: autoDetectBlindTypes(fabricValue) };
-        appliedLabel = `fabric ${fabricLines(fabricValue).join(', ')}`;
+        if (canBeRoman(fabricValue) && !bulkMake) { alert(ROMAN_CHOICE_NEEDED); return; }
+        edit = fabricRoomPatch(fabricValue, autoDetectBlindTypes(fabricValue), bulkMake);
+        appliedLabel = canBeRoman(fabricValue) ? `fabric ${fabricValue} as ${bulkMake}` : `fabric ${fabricLines(fabricValue).join(', ')}`;
 
         // ✅ NEW: a manually-typed price ESTIMATE (a Min-Max range, set back
         // when there was no exact fabric yet) goes stale the moment a real
@@ -299,6 +304,7 @@ export default function QuoteDetailScreen({
       setBulkFabricInput('');
       setBulkFabricBlindTypes([]);
       setBulkHoneycombStyle(KEEP_STYLE);
+      setBulkMake('');
       setFabricSelectedRoomIds(new Set());
       alert(`Applied ${appliedLabel} to ${count} room${count > 1 ? 's' : ''}. Click "Save All Changes" below to create a new version with this fabric.`);
     };
@@ -652,6 +658,12 @@ export default function QuoteDetailScreen({
     // Motor-only items: the whole edited list (add / remove / qty / price / type / location).
     const onMotorOnlyChange = (items) => setTableEditValues({ ...tableEditValues, motorOnlyEdits: items });
 
+    // Roller <-> Roman for a room whose fabric can be made as both (pending until Save).
+    const onMakeChange = (room, make) => setTableEditValues({
+      ...tableEditValues,
+      fabricEdits: { ...(tableEditValues.fabricEdits || {}), [room.id]: fabricRoomPatch(room.fabricInput, autoDetectBlindTypes(room.fabricInput), make) }
+    });
+
     const chooseBlindType = (type) => {
       const targets = effectiveRooms.filter(r => isOptionRoom(r) && r.blindTypes.includes(type));
       if (targets.length === 0) return;
@@ -691,8 +703,8 @@ export default function QuoteDetailScreen({
           // Cassette when one was chosen, or when the standard one costs extra
           // (S3 PLUS on a tall window) - a plain S1 isn't worth a line.
           const honeycombNote = isHoneycombRoom(room) ? `, Honeycomb: ${honeycombStyleLabel(group)}` : '';
-          const cassetteNote = !isOnlyHoneycombRoom(room) && (hasChosenCassette(group) || cassetteUpgradePerSqm(group, storedPricing) > 0) ? `, Cassette: ${quoteCassetteLabel(group)}` : '';
-          text += `${room.name} (${qty} window${qty === 1 ? '' : 's'}, ${size}) - ${controlLabel}${honeycombNote}${cassetteNote}\n`;
+          const cassetteNote = !isOnlyHoneycombRoom(room) && (hasChosenCassette(group) || (!isRomanRoom(room) && cassetteUpgradePerSqm(group, storedPricing) > 0)) ? `, Cassette: ${quoteCassetteLabel(group, isRomanRoom(room))}` : '';
+          text += `${room.name} (${qty} window${qty === 1 ? '' : 's'}, ${size}) - ${controlLabel}${isRomanFabricRoom(room) ? ', Roman' : ''}${honeycombNote}${cassetteNote}\n`;
         });
       });
 
@@ -905,6 +917,7 @@ export default function QuoteDetailScreen({
             smallMotorCount={smallMotorCount}
             smallMotorGrandTotal={smallMotorGrandTotal}
             effectiveSmallMotorCost={effectiveSmallMotorCost}
+            onMakeChange={onMakeChange}
             honeycombMotorCount={honeycombMotorCount}
             honeycombMotorGrandTotal={honeycombMotorGrandTotal}
             effectiveHoneycombMotorCost={effectiveHoneycombMotorCost}
@@ -993,6 +1006,7 @@ export default function QuoteDetailScreen({
                 )}
 
                 {bulkFabricMode === 'fabric' && <FabricInfo fabricText={bulkFabricInput} whileTyping />}
+                {bulkFabricMode === 'fabric' && canBeRoman(bulkFabricInput) && <RomanSelect askFirst value={bulkMake} onChange={setBulkMake} />}
                 {bulkIsHoneycomb && (
                   <HoneycombTypeSelect allowKeep value={bulkHoneycombStyle} onChange={setBulkHoneycombStyle} />
                 )}

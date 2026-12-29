@@ -41,6 +41,8 @@ import { isFabricValid, findDiscontinuedFabrics, findClosestFabricMatch, getBlin
 import { PRICING_DATA } from '../data/pricingData';
 import { HONEYCOMB, hasHoneycombFabric, looksLikeHoneycombFabric, isHoneycombRow, isStyleUnavailable, honeycombStyleLabel } from '../utils/honeycomb';
 import { KEEP_STYLE } from './HoneycombTypeSelect';
+import { ROMAN, canBeRoman, isRomanRow, ROMAN_CHOICE_NEEDED } from '../utils/roman';
+import { ROMAN_CASSETTE_OPTIONS, ROMAN_STANDARD_CASSETTE, cassetteFits, rowCassetteForBlind } from '../utils/cassette';
 import { fabricLines, honeycombConfirmMessage } from '../utils/fabricInfo';
 
 // Same identity/export-naming convention as SupplierMeasurements.js.
@@ -88,6 +90,8 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
 
   const [bulkFabricInput, setBulkFabricInput] = useState('');
   const [bulkHoneycombStyle, setBulkHoneycombStyle] = useState(KEEP_STYLE);
+  // Roller or Roman, for the fabrics that can be made as both ('' = not chosen yet).
+  const [bulkMake, setBulkMake] = useState('');
   const [bulkMotorValue, setBulkMotorValue] = useState(DEFAULT_MOTOR_TYPE);
   const [bulkMotorCustomText, setBulkMotorCustomText] = useState('');
   const [bulkSolarValue, setBulkSolarValue] = useState('');
@@ -466,6 +470,14 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
     setAcknowledgedWarnings(prev => new Set(prev).add(key));
   };
 
+  // Sets a window's blind type. Roman and the other blinds have different
+  // cassettes, so a window that becomes (or stops being) a Roman gets the matching one.
+  const withBlindType = (row, blindType) => {
+    const next = { ...row, blindType };
+    const roman = isRomanRow(next);
+    return roman || isRomanRow(row) ? { ...next, ...rowCassetteForBlind(row, roman) } : next;
+  };
+
   // ---- Bulk fabric tool ----
   const applyBulkFabric = () => {
     if (!activeSheet) return;
@@ -506,10 +518,11 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
     // actually found in the catalog - an unrecognized/typo'd fabric (the
     // confirm-anyway path above) leaves the row's existing Blind Type alone
     // rather than guessing.
-    const detectedType = getBlindTypeFromFabric(value, PRICING_DATA) || (looksLikeHoneycombFabric(value) ? HONEYCOMB : null);
+    if (canBeRoman(value) && !bulkMake) { alert(ROMAN_CHOICE_NEEDED); return; }
+    const detectedType = (canBeRoman(value) ? bulkMake : null) || getBlindTypeFromFabric(value, PRICING_DATA) || (looksLikeHoneycombFabric(value) ? HONEYCOMB : null);
     // A honeycomb fabric can set the honeycomb type at the same time.
     const stylePatch = hasHoneycombFabric(value) && bulkHoneycombStyle !== KEEP_STYLE ? { honeycombStyle: bulkHoneycombStyle } : {};
-    const newRows = activeSheet.rows.map(r => (fabricSelectedRowIds.has(r.id) && !isMotorOnlyRow(r) ? { ...r, fabricNumber: value, blindType: detectedType || r.blindType, ...stylePatch } : r));
+    const newRows = activeSheet.rows.map(r => (fabricSelectedRowIds.has(r.id) && !isMotorOnlyRow(r) ? withBlindType({ ...r, fabricNumber: value, ...stylePatch }, detectedType || r.blindType) : r));
     const notMade = newRows.find(r => fabricSelectedRowIds.has(r.id) && isHoneycombRow(r) && isStyleUnavailable(value, r));
     if (notMade) {
       alert(`The supplier doesn't make ${value} in ${honeycombStyleLabel(notMade)} (${getLocationLabel(notMade)}).\n\nChoose another fabric or honeycomb type.`);
@@ -539,7 +552,8 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
     // take" when you look at the row afterward.
     setBulkFabricInput('');
     setBulkHoneycombStyle(KEEP_STYLE);
-    alert(`Applied ${fabricLines(value).join(', ')} to ${count} window${count > 1 ? 's' : ''}. Any room with more than one fabric number will show a warning below.`);
+    setBulkMake('');
+    alert(`Applied ${canBeRoman(value) ? `${value} as ${detectedType}` : fabricLines(value).join(', ')} to ${count} window${count > 1 ? 's' : ''}. Any room with more than one fabric number will show a warning below.`);
   };
 
   // ---- Bulk motor tool ----
@@ -697,6 +711,12 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
     if (!activeSheet) return;
     if (cassetteSelectedRowIds.size === 0) { alert('Select at least one window first.'); return; }
     if (bulkCassetteValue === 'Custom' && !bulkCassetteCustomText.trim()) { alert('Describe the custom cassette first.'); return; }
+    const wrong = activeSheet.rows.filter(r => cassetteSelectedRowIds.has(r.id) && !isMotorOnlyRow(r) && !isHoneycombRow(r) && !cassetteFits(bulkCassetteValue, isRomanRow(r)));
+    if (wrong.length > 0) {
+      const romanOnly = bulkCassetteValue === ROMAN_STANDARD_CASSETTE || ROMAN_CASSETTE_OPTIONS.includes(bulkCassetteValue);
+      alert(`This cassette is ${romanOnly ? 'only for Roman blinds' : 'not for Roman blinds'}. Untick: ${wrong.map(getLocationLabel).join(', ')}.`);
+      return;
+    }
 
     const newRows = activeSheet.rows.map(r => {
       if (!cassetteSelectedRowIds.has(r.id) || isMotorOnlyRow(r) || isHoneycombRow(r)) return r;
@@ -939,6 +959,9 @@ export default function BulkMeasurements({ quotes, onBack, uid, generateQuoteFro
       showFabricTool={showFabricTool}
       setShowFabricTool={setShowFabricTool}
       bulkFabricInput={bulkFabricInput}
+      bulkMake={bulkMake}
+      setBulkMake={setBulkMake}
+      onMakeChange={(row, make) => updateRow(row.id, withBlindType(row, make === ROMAN ? ROMAN : 'Roller'))}
       bulkHoneycombStyle={bulkHoneycombStyle}
       setBulkHoneycombStyle={setBulkHoneycombStyle}
       setBulkFabricInput={setBulkFabricInput}

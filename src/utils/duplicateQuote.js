@@ -21,6 +21,8 @@ export const sanitizeQuoteRooms = (rooms) => {
     name: room.name || '',
     fabricInput: room.fabricInput || '',
     blindTypes: Array.isArray(room.blindTypes) ? [...room.blindTypes] : ['Roller'],
+    // Roman made from a roller fabric (utils/roman.js).
+    ...(room.romanFabric === true ? { romanFabric: true } : {}),
     windowGroups: (room.windowGroups || []).map(g => ({
       ...g,
       id: g.id || 1,

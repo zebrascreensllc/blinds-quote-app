@@ -19,6 +19,17 @@ export const CASSETTE_OPTIONS = [
   'Custom'
 ];
 export const DEFAULT_CASSETTE = CASSETTE_S1;
+// Roman blinds have their own cassettes (owner, 2026-12-29). A Roman window's
+// Standard is just "Standard", at any height: it is '' on a quote (like every
+// other blind) and written out on the sheet.
+export const ROMAN_STANDARD_CASSETTE = 'Standard';
+export const ROMAN_CASSETTE_OPTIONS = [
+  'V3 with fabric wrap',
+  'V3 without fabric wrap',
+  'S3 with fabric wrap',
+  'S3 without fabric wrap'
+];
+const isKnownCassette = (c) => CASSETTE_OPTIONS.includes(c) || ROMAN_CASSETTE_OPTIONS.includes(c);
 // Height threshold (inches) above which a window needs the bigger S3 PLUS
 // cassette by default instead of the standard S1.
 export const CASSETTE_S3_HEIGHT_THRESHOLD = 90;
@@ -39,16 +50,48 @@ export function autoCassetteForHeight(height) {
 /** true when a quote group has a real cassette chosen (not Standard). */
 export function hasChosenCassette(group) {
   const c = group && group.cassette;
-  if (!c || !CASSETTE_OPTIONS.includes(c)) return false;
+  if (!c || !isKnownCassette(c)) return false;
   return c !== 'Custom' || !!String(group.cassetteCustomText || '').trim();
 }
 
+/** Can this cassette go on this kind of blind? ('' = Standard, always.) */
+export const cassetteFits = (value, roman) => (
+  !value || (roman ? value === ROMAN_STANDARD_CASSETTE || ROMAN_CASSETTE_OPTIONS.includes(value) : CASSETTE_OPTIONS.includes(value))
+);
+
+/**
+ * The cassette fields for a window whose blind became a Roman, or stopped
+ * being one. V3 / S3 carry over (same price); anything without an exact match
+ * (Custom, or a "without fabric wrap" going back to Roller) becomes Standard.
+ * A cassette that already fits is left alone.
+ */
+export function cassetteForBlind(group, roman) {
+  const c = (group && group.cassette) || '';
+  if (cassetteFits(c, roman)) return { cassette: c, cassetteCustomText: (group && group.cassetteCustomText) || '' };
+  let next = '';
+  if (roman) {
+    if (c.includes('(V3)')) next = c.startsWith('Fabric Wrapped') ? ROMAN_CASSETTE_OPTIONS[0] : ROMAN_CASSETTE_OPTIONS[1];
+    else if (c === CASSETTE_S3) next = ROMAN_CASSETTE_OPTIONS[2];
+  } else if (c === ROMAN_CASSETTE_OPTIONS[0]) next = CASSETTE_OPTIONS[0];
+  else if (c === ROMAN_CASSETTE_OPTIONS[2]) next = CASSETTE_S3;
+  return { cassette: next, cassetteCustomText: '' };
+}
+
+/** The same for a measurement-sheet row, where Standard is written out by name. */
+export function rowCassetteForBlind(row, roman) {
+  const height = String(row.quotedHeight ?? '').trim() || row.height;
+  // A tall Roller window's standard S3 PLUS is Standard, not a chosen S3.
+  if (roman && row.cassette === autoCassetteForHeight(height)) return { cassette: ROMAN_STANDARD_CASSETTE, cassetteCustomText: '' };
+  const next = cassetteForBlind(row, roman);
+  return next.cassette ? next : { cassette: roman ? ROMAN_STANDARD_CASSETTE : autoCassetteForHeight(height), cassetteCustomText: '' };
+}
+
 /** { cassette, cassetteCustomText } a sheet row gets from a quote group. */
-export function cassetteFromQuoteGroup(group) {
+export function cassetteFromQuoteGroup(group, roman = false) {
   if (hasChosenCassette(group)) {
     return { cassette: group.cassette, cassetteCustomText: group.cassette === 'Custom' ? String(group.cassetteCustomText || '').trim() : '' };
   }
-  return { cassette: autoCassetteForHeight(group && group.height), cassetteCustomText: '' };
+  return { cassette: roman ? ROMAN_STANDARD_CASSETTE : autoCassetteForHeight(group && group.height), cassetteCustomText: '' };
 }
 
 /**
@@ -59,7 +102,8 @@ export function cassetteFromQuoteGroup(group) {
  */
 export function quoteCassetteFromRow(row, quotedHeight, srcGroup = null) {
   const c = row && row.cassette;
-  if (!c || !CASSETTE_OPTIONS.includes(c)) return { cassette: '', cassetteCustomText: '' };
+  // (a Roman row's 'Standard' is not a choice either)
+  if (!c || !isKnownCassette(c)) return { cassette: '', cassetteCustomText: '' };
   if (c === 'Custom') {
     const text = String(row.cassetteCustomText || '').trim();
     return text ? { cassette: 'Custom', cassetteCustomText: text } : { cassette: '', cassetteCustomText: '' };
@@ -79,8 +123,9 @@ export function cassetteShortName(value, customText) {
 }
 
 /** What a quote group shows: its chosen cassette, or "Standard (S1)" / "Standard (S3 PLUS)". */
-export function quoteCassetteLabel(group) {
+export function quoteCassetteLabel(group, roman = false) {
   if (hasChosenCassette(group)) return cassetteShortName(group.cassette, group.cassetteCustomText);
+  if (roman) return ROMAN_STANDARD_CASSETTE;
   return autoCassetteForHeight(group && group.height) === CASSETTE_S3 ? 'Standard (S3 PLUS)' : 'Standard (S1)';
 }
 
@@ -95,7 +140,7 @@ export function quoteCassetteLabel(group) {
 // Standard S3 PLUS that tall windows get is only charged when the quote's own
 // pricing snapshot says CHARGE_AUTO_S3_CASSETTE: true (new quotes only).
 export const CASSETTE_UPGRADE_PER_SQM = 6;
-const UPGRADE_CASSETTES = new Set(CASSETTE_OPTIONS.filter(c => c.includes('(V3)') || c === CASSETTE_S3));
+const UPGRADE_CASSETTES = new Set([...CASSETTE_OPTIONS.filter(c => c.includes('(V3)') || c === CASSETTE_S3), ...ROMAN_CASSETTE_OPTIONS]);
 
 /** true when this cassette option costs extra (V3 family, S3 PLUS). */
 export const isUpgradeCassette = (value) => UPGRADE_CASSETTES.has(value);

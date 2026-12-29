@@ -3,6 +3,7 @@
 // come in different cell sizes, and one can't stand in for another).
 // Everything comes from the price lists; nothing is guessed.
 import { getBlindTypeFromFabric } from './pricing';
+import { isRomanSeries } from './roman';
 import { HONEYCOMB, findHoneycombFabric, looksLikeHoneycombFabric, honeycombCellSizes } from './honeycomb';
 
 const splitFabrics = (text) => [...new Set(String(text || '').split(',').map(f => f.trim().toUpperCase()).filter(Boolean))];
@@ -13,7 +14,7 @@ export function describeFabrics(fabricText) {
     const fabric = findHoneycombFabric(number);
     if (fabric) return { number, honeycomb: true, text: `${HONEYCOMB}, ${fabric.name}` };
     if (looksLikeHoneycombFabric(number)) return { number, honeycomb: true, text: `${HONEYCOMB}, but this number is not in the supplier's list, so its size is unknown` };
-    return { number, honeycomb: false, text: getBlindTypeFromFabric(number) || 'not in the fabric list' };
+    return { number, honeycomb: false, text: (isRomanSeries(number) && getBlindTypeFromFabric(number) ? 'Roller or Roman' : getBlindTypeFromFabric(number)) || 'not in the fabric list' };
   });
 }
 

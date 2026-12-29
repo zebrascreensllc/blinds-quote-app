@@ -1,4 +1,6 @@
 import { isSmallMotor, SMALL_MOTOR } from './smallMotor';
+import { cassetteForBlind } from './cassette';
+import { isRomanRoom } from './roman';
 
 // Pure helpers for removing window groups / rooms from a quote without
 // mis-attaching saved prices.
@@ -140,7 +142,10 @@ export function buildEffectiveRooms(rooms, pending) {
         })
         .filter(g => !deletedGroupKeys.has(g._key));
       const fe = fabricEdits[room.id];
-      return { ...room, ...(fe ? { fabricInput: fe.fabricInput, blindTypes: fe.blindTypes } : {}), windowGroups };
+      if (!fe) return { ...room, windowGroups };
+      const changed = { ...room, fabricInput: fe.fabricInput, blindTypes: fe.blindTypes, romanFabric: fe.romanFabric === true };
+      // Roman and the other blinds have different cassettes.
+      return { ...changed, windowGroups: windowGroups.map(g => ({ ...g, ...cassetteForBlind(g, isRomanRoom(changed)) })) };
     })
     .filter(room => room.windowGroups.length > 0);
 }

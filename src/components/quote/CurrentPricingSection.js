@@ -4,7 +4,9 @@ import { Trash2 } from 'lucide-react';
 import { SALES_TAX_RATE } from '../../utils/constants';
 import { formatPrice, formatMoney, isRangeOverride, formatPriceOverride, filterNumericText, normalizeSizeText, sizeTextProblem, taxPercentProblem } from '../../utils/formatters';
 import { motorStepperInfo, savedGroupQty, hasBadQty } from '../../utils/quoteGroups';
-import { CASSETTE_OPTIONS, quoteCassetteLabel, hasChosenCassette, CASSETTE_UPGRADE_PER_SQM } from '../../utils/cassette';
+import { canBeRoman, isRomanRoom, makeOfRoom } from '../../utils/roman';
+import RomanSelect from '../RomanSelect';
+import { CASSETTE_OPTIONS, ROMAN_CASSETTE_OPTIONS, quoteCassetteLabel, hasChosenCassette, CASSETTE_UPGRADE_PER_SQM } from '../../utils/cassette';
 import { isHoneycombRoom, isOnlyHoneycombRoom, honeycombStyleOf, honeycombStyleLabel, isStyleUnavailable } from '../../utils/honeycomb';
 import { HONEYCOMB_MOTOR_LABEL } from '../../utils/honeycombMotor';
 import HoneycombTypeSelect from '../HoneycombTypeSelect';
@@ -49,6 +51,7 @@ export default function CurrentPricingSection({
   smallMotorCount,
   smallMotorGrandTotal,
   effectiveSmallMotorCost,
+  onMakeChange,
   honeycombMotorCount,
   honeycombMotorGrandTotal,
   effectiveHoneycombMotorCost,
@@ -336,6 +339,22 @@ export default function CurrentPricingSection({
                           )}
                           </div>
                         </div>
+                        {/* Roller or Roman: the whole room, pending like every other edit. */}
+                        {canBeRoman(room.fabricInput) && (
+                          <RomanSelect
+                            value={makeOfRoom(room)}
+                            onChange={(value) => { setEditingTableField(null); onMakeChange(room, value); }}
+                            style={{ flexBasis: '100%', marginBottom: 0 }}
+                          />
+                        )}
+                        {canBeRoman(room.fabricInput) && room.windowGroups.length > 1 && (
+                          <span style={{ flexBasis: '100%', fontSize: '10px', color: '#888' }}>Changes every window size in {room.name || 'this room'}.</span>
+                        )}
+                        {(tableEditValues.fabricEdits || {})[room.id] && canBeRoman(room.fabricInput) && (hasSavedPrice || hasPendingPrice) && (
+                          <span style={{ flexBasis: '100%', fontSize: '10px', color: '#fbbf24' }}>
+                            This window's price was set by hand, so it stays as it is. Change the price if a Roman should cost more.
+                          </span>
+                        )}
                         {/* Honeycomb type: pending like every other edit on this card. */}
                         {isHoneycombRoom(room) && (
                           <HoneycombTypeSelect
@@ -373,8 +392,10 @@ export default function CurrentPricingSection({
                                 }}
                                 style={{ width: '100%', padding: '4px', borderRadius: '4px', fontSize: '11px', background: '#1a1a1a', border: '1px solid #d4af37', color: 'white' }}
                               >
-                                <option value="">Standard (S1, or S3 PLUS over 90in)</option>
-                                {CASSETTE_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+                                <option value="">{isRomanRoom(room) ? 'Standard' : 'Standard (S1, or S3 PLUS over 90in)'}</option>
+                                {/* An older quote can hold a cassette from the other list: keep showing it. */}
+                                {hasChosenCassette(group) && !(isRomanRoom(room) ? ROMAN_CASSETTE_OPTIONS : CASSETTE_OPTIONS).includes(group.cassette) && <option value={group.cassette}>{group.cassette}</option>}
+                                {(isRomanRoom(room) ? ROMAN_CASSETTE_OPTIONS : CASSETTE_OPTIONS).map(opt => <option key={opt} value={opt}>{opt}</option>)}
                               </select>
                               {group.cassette === 'Custom' && (
                                 <input
@@ -388,7 +409,7 @@ export default function CurrentPricingSection({
                                 />
                               )}
                               <span style={{ fontSize: '10px', color: '#888' }}>
-                                V3 and S3 PLUS add ${typeof storedPricing?.CASSETTE_UPGRADE_PER_SQM === 'number' ? storedPricing.CASSETTE_UPGRADE_PER_SQM : CASSETTE_UPGRADE_PER_SQM} per sq m to this window's price. S1 and Custom add nothing.
+                                V3 and {isRomanRoom(room) ? 'S3' : 'S3 PLUS'} add ${typeof storedPricing?.CASSETTE_UPGRADE_PER_SQM === 'number' ? storedPricing.CASSETTE_UPGRADE_PER_SQM : CASSETTE_UPGRADE_PER_SQM} per sq m to this window's price. {isRomanRoom(room) ? 'Standard adds' : 'S1 and Custom add'} nothing.
                               </span>
                               {(hasSavedPrice || hasPendingPrice) && (
                                 <span style={{ fontSize: '10px', color: '#fbbf24' }}>
@@ -404,7 +425,7 @@ export default function CurrentPricingSection({
                             </span>
                           ) : (
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-                              {quoteCassetteLabel(group)}
+                              {quoteCassetteLabel(group, isRomanRoom(room))}
                               <button
                                 onClick={() => setEditingTableField(cassetteFieldKey)}
                                 style={{ padding: '1px 3px', borderRadius: '2px', background: '#444', color: '#fff', border: 'none', cursor: 'pointer', fontSize: '9px' }}

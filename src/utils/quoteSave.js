@@ -133,7 +133,8 @@ export function buildQuoteData(rawFormData, editingQuote, quotes, prepared, opti
     pricing: {
       ...pricingSnapshot,
       ...((editingQuote && editingQuote.pricing?.ESTIMATE_BY_BLIND_TYPE !== true) ? { ESTIMATE_BY_BLIND_TYPE: false } : {}),
-      ...((editingQuote && editingQuote.pricing?.CHARGE_AUTO_S3_CASSETTE !== true) ? { CHARGE_AUTO_S3_CASSETTE: false } : {})
+      ...((editingQuote && editingQuote.pricing?.CHARGE_AUTO_S3_CASSETTE !== true) ? { CHARGE_AUTO_S3_CASSETTE: false } : {}),
+      ...((editingQuote && editingQuote.pricing?.ROMAN_ESTIMATE_FROM_ROLLER !== true) ? { ROMAN_ESTIMATE_FROM_ROLLER: false } : {})
     },
     createdDate: editingQuote ? editingQuote.createdDate : now,
     updatedDate: now,
