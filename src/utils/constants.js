@@ -43,6 +43,11 @@ export const getPricingSnapshot = () => ({
   // CHARGE_AUTO_S3_CASSETTE (so older quotes never change price).
   CASSETTE_UPGRADE_PER_SQM: 6,
   CHARGE_AUTO_S3_CASSETTE: true,
+  // Roman (2026-12-29, utils/roman.js): the fabric's Roller price + this per
+  // sq m. Quotes saved before it have no ROMAN_ESTIMATE_FROM_ROLLER and keep
+  // their old no-fabric Roman estimate.
+  ROMAN_EXTRA_PER_SQM: 4,
+  ROMAN_ESTIMATE_FROM_ROLLER: true,
   CREATED_DATE: new Date().toISOString()
 });
 

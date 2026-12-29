@@ -7,6 +7,7 @@ import { SALES_TAX_RATE } from './constants';
 import { calculateGroupQuote, getBlindTypeFromFabric, getHubTotal, estimateBlindTypes, motorizedWindowsInRoom, estimateOptionTotals, optionGrandTotals } from './pricing';
 import { formatMoney, formatPrice, sizeForDisplay } from './formatters';
 import { quoteCassetteLabel } from './cassette';
+import { ROMAN, isRomanFabricRoom, isRomanRoom } from './roman';
 import { blindTypeWithStyle, isOnlyHoneycombRoom } from './honeycomb';
 import { INVOICE_BUSINESS, TERMS_AND_CONDITIONS, WARRANTY_SUMMARY, WARRANTY_SECTIONS } from './invoiceContent';
 import zebraLogoUrl from '../assets/zebra-logo.png';
@@ -109,7 +110,7 @@ export function buildInvoiceLineItems(quote, { motorLabels = null } = {}) {
           // The exact type when a fabric is picked; otherwise every type
           // the room is still choosing between ("Roller / Zebra").
           // A honeycomb also says its type ("Honeycomb - Day & Night").
-          blindType: blindTypeWithStyle(fabricNumbers.length > 0 ? actualBlindType : (room.blindTypes || [actualBlindType]).join(' / '), group),
+          blindType: blindTypeWithStyle(fabricNumbers.length > 0 ? (isRomanFabricRoom(room) ? ROMAN : actualBlindType) : (room.blindTypes || [actualBlindType]).join(' / '), group),
           // The room's fabric number(s) as typed, upper-cased ("82086K");
           // '' while no exact fabric is picked yet (an estimate).
           fabric: fabricNumbers.map(f => f.toUpperCase()).join(', '),
@@ -121,7 +122,7 @@ export function buildInvoiceLineItems(quote, { motorLabels = null } = {}) {
           solar: group.solar || false,
           // "Standard (S1)" unless a cassette was chosen on the quote.
           // A honeycomb has none.
-          cassette: isOnlyHoneycombRoom(room) ? '' : quoteCassetteLabel(group),
+          cassette: isOnlyHoneycombRoom(room) ? '' : quoteCassetteLabel(group, isRomanRoom(room)),
           unitPrice: perWindowPrice,
           unitPriceMax: perWindowPriceMax
         });

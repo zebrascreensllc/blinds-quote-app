@@ -12,6 +12,7 @@
 import { parseUnits } from './formatters';
 import { DEFAULT_CASSETTE, cassetteFromQuoteGroup } from './cassette';
 import { isSmallMotor, SMALL_MOTOR_SHEET_TYPE } from './smallMotor';
+import { isRomanRoom } from './roman';
 import { isHoneycombRow, isStyleUnavailable, honeycombStyleOf, honeycombStyleLabel, blindTypeWithStyle } from './honeycomb';
 import { quoteMotorOnlyItems, motorOnlySheetType, MOTOR_ONLY_BLIND_TYPE, DEFAULT_MOTOR_ONLY_KIND, isMotorOnlyKind } from './motorOnly';
 
@@ -520,7 +521,7 @@ export function expandQuoteIntoRows(quote, options = {}) {
       // this row's own height field starts blank (see note above) and won't
       // have a precise measurement yet at creation time.
       // A cassette chosen on the quote wins; otherwise Standard by height.
-      const groupCassette = cassetteFromQuoteGroup(group);
+      const groupCassette = cassetteFromQuoteGroup(group, isRomanRoom(room));
       for (let i = 0; i < qty; i++) {
         windowCounter += 1;
         rows.push({

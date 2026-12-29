@@ -6,7 +6,9 @@ import MotorOnlyItemsEditor from './MotorOnlyItemsEditor';
 import { motorOnlyCount, motorOnlyLabel, motorOnlyQty, motorOnlyPrice } from '../../utils/motorOnly';
 // The exact cassette names the supplier sheet uses, so a cassette picked here
 // lands on the sheet unchanged (one list, so the two can't drift apart).
-import { CASSETTE_OPTIONS, quoteCassetteLabel } from '../../utils/cassette';
+import { CASSETTE_OPTIONS, ROMAN_CASSETTE_OPTIONS, cassetteFits, cassetteForBlind, quoteCassetteLabel } from '../../utils/cassette';
+import { canBeRoman, fabricRoomPatch, isRomanFabricRoom, isRomanRoom, makeOfRoom, ROMAN_CHOICE_NEEDED } from '../../utils/roman';
+import RomanSelect from '../RomanSelect';
 import { HONEYCOMB, hasHoneycombFabric, honeycombRoomProblems, honeycombStyleOf, isHoneycombRoom, isOnlyHoneycombRoom, honeycombStyleLabel, honeycombFabricNames } from '../../utils/honeycomb';
 import HoneycombTypeSelect, { KEEP_STYLE } from '../HoneycombTypeSelect';
 import FabricInfo from '../FabricInfo';
@@ -106,6 +108,8 @@ export default function BulkQuoteFormScreen({ formData, setFormData, generateQuo
   // Honeycomb type applied together with a honeycomb fabric / blind type.
   const [bulkHoneycombStyle, setBulkHoneycombStyle] = useState(KEEP_STYLE);
   const bulkIsHoneycomb = bulkMode === 'fabric' ? hasHoneycombFabric(bulkFabricInput) : bulkBlindTypes.includes(HONEYCOMB);
+  // Roller or Roman, for the fabrics that can be made as both ('' = not chosen yet).
+  const [bulkMake, setBulkMake] = useState('');
   const [bulkMotorValue, setBulkMotorValue] = useState('Motor');
   const [bulkSolarValue, setBulkSolarValue] = useState('');
 
@@ -184,6 +188,14 @@ export default function BulkQuoteFormScreen({ formData, setFormData, generateQuo
   // ---- Bulk assign fabric (room-level, matches the existing data model) ----
   const roomItems = formData.rooms.map((room, idx) => ({ key: room.id, room, idx }));
 
+  // Roman and the other blinds have different cassettes, so a room that changes
+  // gets the matching ones (utils/cassette.js).
+  const withCassettes = (room) => ({ ...room, windowGroups: room.windowGroups.map(g => ({ ...g, ...cassetteForBlind(g, isRomanRoom(room)) })) });
+  const updateRoomMake = (roomIndex, make) => setFormData({
+    ...formData,
+    rooms: formData.rooms.map((room, i) => (i === roomIndex ? withCassettes({ ...room, ...fabricRoomPatch(room.fabricInput, autoDetectBlindTypes(room.fabricInput), make) }) : room))
+  });
+
   const applyBulkFabric = () => {
     if (fabricSelectedRoomIds.size === 0) { alert('Select at least one room first.'); return; }
 
@@ -216,18 +228,19 @@ export default function BulkQuoteFormScreen({ formData, setFormData, generateQuo
         const lines = typoWarnings.map(w => `"${w.fabric}" - did you mean "${w.suggestion}"?`).join('\n');
         if (!window.confirm(`This doesn't look like a real catalog fabric:\n\n${lines}\n\nApply "${fabricValue}" anyway?`)) return;
       }
+      if (canBeRoman(fabricValue) && !bulkMake) { alert(ROMAN_CHOICE_NEEDED); return; }
       const detectedTypes = autoDetectBlindTypes(fabricValue);
       newRooms = formData.rooms.map(room =>
-        fabricSelectedRoomIds.has(room.id) ? withStyle({ ...room, fabricInput: fabricValue, blindTypes: detectedTypes }) : room
+        fabricSelectedRoomIds.has(room.id) ? withCassettes(withStyle({ ...room, ...fabricRoomPatch(fabricValue, detectedTypes, bulkMake) })) : room
       );
-      appliedLabel = `fabric ${fabricLines(fabricValue).join(', ')}`;
+      appliedLabel = canBeRoman(fabricValue) ? `fabric ${fabricValue} as ${bulkMake}` : `fabric ${fabricLines(fabricValue).join(', ')}`;
     } else {
       if (bulkBlindTypes.length === 0) { alert('Select at least one blind type first.'); return; }
       // Blind-type-only: leave fabricInput blank so pricing uses a Min/Max
       // range for these types instead of one exact fabric price - same
       // fallback behavior as the regular Quote Generator's bulk tool.
       newRooms = formData.rooms.map(room =>
-        fabricSelectedRoomIds.has(room.id) ? withStyle({ ...room, fabricInput: '', blindTypes: [...bulkBlindTypes] }) : room
+        fabricSelectedRoomIds.has(room.id) ? withCassettes(withStyle({ ...room, fabricInput: '', blindTypes: [...bulkBlindTypes], romanFabric: false })) : room
       );
       appliedLabel = `blind type "${bulkBlindTypes.join(', ')}" (Min/Max estimate, no exact fabric)`;
     }
@@ -248,6 +261,7 @@ export default function BulkQuoteFormScreen({ formData, setFormData, generateQuo
     setBulkFabricInput('');
     setBulkBlindTypes([]);
     setBulkHoneycombStyle(KEEP_STYLE);
+    setBulkMake('');
     setFabricSelectedRoomIds(new Set());
     alert(`Applied ${appliedLabel} to ${count} room${count > 1 ? 's' : ''}.`);
   };
@@ -305,6 +319,11 @@ export default function BulkQuoteFormScreen({ formData, setFormData, generateQuo
     if (cassetteSelectedKeys.size === 0) { alert('Select at least one window group first.'); return; }
     const customText = bulkCassetteCustomText.trim();
     if (bulkCassetteValue === 'Custom' && !customText) { alert('Describe the custom cassette first.'); return; }
+    const wrong = cassetteGroupItems.filter(i => cassetteSelectedKeys.has(i.key) && !cassetteFits(bulkCassetteValue, isRomanRoom(i.room)));
+    if (wrong.length > 0) {
+      alert(`This cassette is ${ROMAN_CASSETTE_OPTIONS.includes(bulkCassetteValue) ? 'only for Roman blinds' : 'not for Roman blinds'}. Untick: ${[...new Set(wrong.map(i => i.room.name || 'Room'))].join(', ')}.`);
+      return;
+    }
     const newRooms = formData.rooms.map(room => ({
       ...room,
       windowGroups: room.windowGroups.map((group, groupIndex) => {
@@ -380,6 +399,7 @@ export default function BulkQuoteFormScreen({ formData, setFormData, generateQuo
 
             {isExpanded && (
             <>
+            {canBeRoman(room.fabricInput) && <RomanSelect value={makeOfRoom(room)} onChange={(v) => updateRoomMake(roomIndex, v)} />}
             {room.windowGroups.map((group, groupIndex) => {
               // ✅ NEW: parity with the original Quote Generator's per-window-
               // group Surcharge Override - same collapsed-by-default panel,
@@ -531,6 +551,7 @@ export default function BulkQuoteFormScreen({ formData, setFormData, generateQuo
           )}
 
           {bulkMode === 'fabric' && <FabricInfo fabricText={bulkFabricInput} whileTyping />}
+          {bulkMode === 'fabric' && canBeRoman(bulkFabricInput) && <RomanSelect askFirst value={bulkMake} onChange={setBulkMake} />}
           {bulkIsHoneycomb && (
             <HoneycombTypeSelect allowKeep value={bulkHoneycombStyle} onChange={setBulkHoneycombStyle} />
           )}
@@ -542,7 +563,7 @@ export default function BulkQuoteFormScreen({ formData, setFormData, generateQuo
             setSelectedIds={setFabricSelectedRoomIds}
             accentColor="#7dd3fc"
             renderLabel={(item) => (
-              <>{item.room.name || `Room ${item.idx + 1}`}<span style={{ color: '#666' }}>{item.room.fabricInput.trim() ? ` — ${fabricLines(item.room.fabricInput).join('; ')}` : ` — ${(item.room.blindTypes || ['Roller']).join(', ')} (no fabric set)`}</span></>
+              <>{item.room.name || `Room ${item.idx + 1}`}<span style={{ color: '#666' }}>{item.room.fabricInput.trim() ? ` — ${canBeRoman(item.room.fabricInput) ? `${item.room.fabricInput}: ${makeOfRoom(item.room)}` : fabricLines(item.room.fabricInput).join('; ')}` : ` — ${(item.room.blindTypes || ['Roller']).join(', ')} (no fabric set)`}</span></>
             )}
           />
           <button onClick={applyBulkFabric} style={{ width: '100%', padding: '10px', borderRadius: '6px', background: '#0e7490', color: '#fff', border: 'none', fontWeight: 'bold', fontSize: '13px', cursor: 'pointer' }}>
@@ -607,7 +628,12 @@ export default function BulkQuoteFormScreen({ formData, setFormData, generateQuo
           <label style={labelStyle}>Set Cassette to</label>
           <select value={bulkCassetteValue} onChange={(e) => setBulkCassetteValue(e.target.value)} style={{ ...selectStyle, marginBottom: '10px' }}>
             <option value="">Standard (S1, or S3 PLUS over 90in)</option>
-            {CASSETTE_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+            <optgroup label="Roller, Zebra, Bamboo">
+              {CASSETTE_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+            </optgroup>
+            <optgroup label="Roman">
+              {ROMAN_CASSETTE_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+            </optgroup>
           </select>
           {bulkCassetteValue === 'Custom' && (
             <input
@@ -625,7 +651,7 @@ export default function BulkQuoteFormScreen({ formData, setFormData, generateQuo
             setSelectedIds={setCassetteSelectedKeys}
             accentColor="#5eead4"
             renderLabel={(item) => (
-              <>{item.room.name || 'Room'} ({item.group.width || '?'}x{item.group.height || '?'})<span style={{ color: '#666' }}> — currently {quoteCassetteLabel(item.group)}</span></>
+              <>{item.room.name || 'Room'} ({item.group.width || '?'}x{item.group.height || '?'})<span style={{ color: '#666' }}> — currently {quoteCassetteLabel(item.group, isRomanRoom(item.room))}</span></>
             )}
           />
           <button onClick={applyBulkCassette} style={{ width: '100%', padding: '10px', borderRadius: '6px', background: '#0f766e', color: '#fff', border: 'none', fontWeight: 'bold', fontSize: '13px', cursor: 'pointer' }}>
@@ -760,11 +786,12 @@ export default function BulkQuoteFormScreen({ formData, setFormData, generateQuo
                   <td style={cellStyle}>{item.group.width || '?'} x {item.group.height || '?'}</td>
                   <td style={cellStyle}>
                     {item.room.fabricInput || `${(item.room.blindTypes || ['Roller']).join(', ')} (no fabric)`}
+                    {isRomanFabricRoom(item.room) && <div style={{ color: '#fdba74', fontSize: '11px' }}>Roman</div>}
                     {isHoneycombRoom(item.room) && <div style={{ color: '#f0abfc', fontSize: '11px' }}>{`Honeycomb - ${honeycombStyleLabel(item.group)}`}{honeycombFabricNames(item.room.fabricInput) && <div>{honeycombFabricNames(item.room.fabricInput)}</div>}</div>}
                   </td>
                   <td style={cellStyle}>{controlChoice(item.group)}</td>
                   <td style={cellStyle}>{item.group.solar || 'No'}</td>
-                  <td style={cellStyle}>{isOnlyHoneycombRoom(item.room) ? '—' : quoteCassetteLabel(item.group)}</td>
+                  <td style={cellStyle}>{isOnlyHoneycombRoom(item.room) ? '—' : quoteCassetteLabel(item.group, isRomanRoom(item.room))}</td>
                 </tr>
               ))}
               {(formData.motorOnlyItems || []).map(it => (

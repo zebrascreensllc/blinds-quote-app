@@ -9,6 +9,7 @@
 // moves windows around can never pair a window with another one's old price.
 
 import { sizeForDisplay } from './formatters';
+import { isRomanFabricRoom } from './roman';
 
 const str = v => String(v ?? '').trim();
 const size = v => { try { return str(sizeForDisplay(str(v))) || str(v); } catch (e) { return str(v); } };
@@ -29,7 +30,9 @@ export function sheetCompareRows(fromSheet, rooms) {
       oldSize,
       newSize,
       sizeChanged: oldSize.replace(/\s/g, '') !== newSize.replace(/\s/g, ''),
-      fabricChanged: str(w.oldFabric).toUpperCase() !== str(room.fabricInput).toUpperCase(),
+      fabricChanged: str(w.oldFabric).toUpperCase() !== str(room.fabricInput).toUpperCase()
+        // The same fabric as a Roman instead of a Roller (or back).
+        || (typeof w.oldRoman === 'boolean' && w.oldRoman !== isRomanFabricRoom(room)),
       oldPrice: w.oldPrice === undefined ? null : w.oldPrice,
       priceKept: w.priceKept || null
     });

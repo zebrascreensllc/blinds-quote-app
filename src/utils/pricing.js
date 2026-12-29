@@ -1,7 +1,8 @@
 import { PRICING_DATA } from '../data/pricingData';
-import { cassetteUpgradePerSqm } from './cassette';
+import { cassetteUpgradePerSqm, hasChosenCassette } from './cassette';
 import { parseUnits } from './formatters';
 import { HONEYCOMB, findHoneycombFabric, looksLikeHoneycombFabric, honeycombPrice, honeycombPrices, honeycombBlindCost } from './honeycomb';
+import { ROMAN, ROMAN_EXTRA_PER_SQM, isRomanSeries, isRomanFabricRoom } from './roman';
 import { smallMotorClientCost } from './smallMotor';
 import { motorKind, motorSupplierCost, honeycombMotorClientCost } from './honeycombMotor';
 import { quoteMotorOnlyTotal, motorOnlySupplierTotal } from './motorOnly';
@@ -162,17 +163,30 @@ export const getMaxPriceForBlindType = (blindType, cordless, fabricData = null) 
 // (its blindTypes, set whenever a fabric or type is applied). A quote saved
 // before honeycomb was in the app that has a 93xxx number typed in it is still a
 // "Roller" room, so it keeps the price it was saved with.
+//
+// A Roman made from a roller fabric (utils/roman.js) is passed on as
+// ROMAN_FROM_ROLLER, never as plain 'Roman': an old quote can have 'Roman' next
+// to a fabric that was priced as a Roller.
+const ROMAN_FROM_ROLLER = 'Roman (roller fabric)';
+
 export const estimateBlindTypes = (room, fabricNumbers, actualBlindType) => {
   const roomTypes = Array.isArray(room?.blindTypes) ? room.blindTypes : [];
   if (fabricNumbers.length === 0) return roomTypes.length > 0 ? roomTypes : actualBlindType;
+  if (isRomanFabricRoom(room)) return ROMAN_FROM_ROLLER;
   if (roomTypes.includes(HONEYCOMB)) return [...new Set([actualBlindType, ...roomTypes])];
   return actualBlindType === HONEYCOMB ? (roomTypes[0] || 'Roller') : actualBlindType;
 };
 
 // Every fabric price for one selected blind type (manual or cordless; Bamboo
 // has separate roller/roman columns). Unknown type -> [].
-const pricesForBlindType = (fabricData, blindType, cordless) => {
+// romanPrice (new quotes): a Roman estimate spans the fabrics that can be made
+// as a Roman, at their real Roman price. Without it (quotes saved before
+// 2026-12-29) it reads the old Roman list, so their estimate never changes.
+const pricesForBlindType = (fabricData, blindType, cordless, romanPrice = null) => {
   const out = [];
+  if (blindType === ROMAN && romanPrice) {
+    return pricesForBlindType({ Roller: (fabricData.Roller || []).filter(f => isRomanSeries(f.number)) }, 'Roller', cordless).map(romanPrice);
+  }
   if (blindType === 'Bamboo (Roller)' || blindType === 'Bamboo (Roman)') {
     const key = blindType === 'Bamboo (Roller)' ? 'roller_manual' : 'roman_manual';
     (fabricData.Bamboo || []).forEach(f => { if (f[key]) out.push(f[key]); });
@@ -189,13 +203,13 @@ const pricesForBlindType = (fabricData, blindType, cordless) => {
 // another type. A honeycomb has its own price list, minimum area and wide-blind
 // rule (utils/honeycomb.js) and no cassette or fabric wrap; freight and misc
 // are the same as every other blind.
-const honeycombGroupCost = (group, fabricNumbers, blindTypes, { fabricData, cordless, width, height, quantity, perWindow, otherCost }) => {
+const honeycombGroupCost = (group, fabricNumbers, blindTypes, { fabricData, cordless, width, height, quantity, perWindow, otherCost, romanPrice }) => {
   const honeyCost = price => (honeycombBlindCost(width, height, price) + perWindow) * quantity;
   const costs = [];
   if (fabricNumbers.length === 0) {
     blindTypes.forEach(bt => {
       if (bt === HONEYCOMB) honeycombPrices(group).forEach(p => costs.push(honeyCost(p)));
-      else pricesForBlindType(fabricData, bt, cordless).forEach(p => costs.push(otherCost(p)));
+      else pricesForBlindType(fabricData, bt, cordless, romanPrice).forEach(p => costs.push(otherCost(p)));
     });
     return { minCost: Math.min(...costs), maxCost: Math.max(...costs), isRange: true };
   }
@@ -229,10 +243,18 @@ export const calculateGroupCost = (group, fabricNumbers, blindTypeArg, pricing =
   // calculateGroupCost (totals, supplier cost, options, statistics) - gets it.
   const fabricWrapTotal = area * fabricWrapCost + area * cassetteUpgradePerSqm(group, p);
   
+  // Roman: the roller price + $4 per sq m. A Roman's Standard cassette costs
+  // nothing at any height, so the tall window's S3 PLUS charge comes off again.
+  const romanExtra = (typeof p.ROMAN_EXTRA_PER_SQM === 'number' ? p.ROMAN_EXTRA_PER_SQM : ROMAN_EXTRA_PER_SQM)
+    - (hasChosenCassette(group) ? 0 : cassetteUpgradePerSqm(group, p));
+  const romanPrice = rollerPrice => rollerPrice + romanExtra;
+  const romanEstimate = p.ROMAN_ESTIMATE_FROM_ROLLER === true ? romanPrice : null;
+
   if (selectedBlindTypes.includes(HONEYCOMB)) {
     return honeycombGroupCost(group, fabricNumbers, selectedBlindTypes, {
       fabricData, cordless, width, height, quantity,
       perWindow: miscExpense + shippingCost,
+      romanPrice: romanEstimate,
       otherCost: price => (area * price + miscExpense + shippingCost + fabricWrapTotal) * quantity
     });
   }
@@ -246,7 +268,7 @@ export const calculateGroupCost = (group, fabricNumbers, blindTypeArg, pricing =
     // may already have been sent never changes price when it is reopened.
     let allPrices = [];
     if (p.ESTIMATE_BY_BLIND_TYPE === true) {
-      selectedBlindTypes.forEach(bt => { allPrices = allPrices.concat(pricesForBlindType(fabricData, bt, cordless)); });
+      selectedBlindTypes.forEach(bt => { allPrices = allPrices.concat(pricesForBlindType(fabricData, bt, cordless, romanEstimate)); });
     }
     if (allPrices.length === 0) Object.keys(fabricData).forEach(type => {
       if (type !== HONEYCOMB && Array.isArray(fabricData[type])) {
@@ -286,7 +308,8 @@ export const calculateGroupCost = (group, fabricNumbers, blindTypeArg, pricing =
     
     const costs = fabricNumbers.map(fabricNum => {
       const price = getFabricPrice(fabricNum, blindType, cordless, fabricData);
-      const effectivePrice = price > 0 ? price : maxPrice;
+      const listPrice = price > 0 ? price : maxPrice;
+      const effectivePrice = blindType === ROMAN_FROM_ROLLER ? romanPrice(listPrice) : listPrice;
       return (area * effectivePrice + miscExpense + shippingCost + fabricWrapTotal) * quantity;
     }).filter(c => c !== null);
     
@@ -420,6 +443,7 @@ export const getBlindTypesFromFabrics = (rooms, fabricData = null) => {
   const blindTypesSet = new Set();
   
   rooms.forEach(room => {
+    if (isRomanFabricRoom(room)) { blindTypesSet.add(ROMAN); return; }
     const fabricNumbers = room.fabricInput.split(',').map(f => f.trim()).filter(f => f);
     fabricNumbers.forEach(fabricNum => {
       const blindType = getBlindTypeFromFabric(fabricNum, data);
