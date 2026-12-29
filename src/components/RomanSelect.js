@@ -1,5 +1,5 @@
 import React from 'react';
-import { ROMAN, ROMAN_EXTRA_PER_SQM } from '../utils/roman';
+import { ROMAN } from '../utils/roman';
 
 // "Make this fabric as: Roller / Roman", shown only for the fabrics that come
 // in both. askFirst (bulk tools) starts empty, so the owner always picks one:
@@ -16,7 +16,7 @@ export default function RomanSelect({ value, onChange, askFirst = false, style }
         >
           {askFirst && <option value="">Choose Roller or Roman</option>}
           <option value="Roller">Roller</option>
-          <option value={ROMAN}>Roman (+${ROMAN_EXTRA_PER_SQM} per sq m)</option>
+          <option value={ROMAN}>Roman</option>
         </select>
       </label>
     </div>
